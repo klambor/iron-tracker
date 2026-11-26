@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Iron Tracker">
+  <rect width="512" height="512" rx="112" fill="#0b0b0c"/>
+  <g transform="matrix(.92 0 0 .92 20.5 20.5)" fill="#f4f4f5">
+    <rect x="128" y="238" width="256" height="36" rx="18"/>
+    <rect x="70" y="164" width="64" height="184" rx="28"/>
+    <rect x="378" y="164" width="64" height="184" rx="28"/>
+    <rect x="142" y="200" width="34" height="112" rx="17"/>
+    <rect x="336" y="200" width="34" height="112" rx="17"/>
+  </g>
+</svg>

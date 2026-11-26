@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<!-- CSP дублируется в мете: на GitHub Pages нельзя задать заголовки ответа.
+     frame-ancestors в meta не работает — от встраивания защищает theme-init.js. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'none'; object-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Iron Tracker — дневник тренировок</title>
+<meta name="theme-color" content="#ffffff">
+<meta name="description" content="Дневник тренировок: подходы, повторы, прошлый результат и цель +1 повтор. Без регистрации, работает офлайн.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Iron Tracker">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="preload" href="golos-cyrillic-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="golos-latin-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="unbounded-cyrillic-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="theme-init.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand__mark" aria-hidden="true">
+      <svg viewBox="46 156 420 200" fill="currentColor">
+        <g transform="matrix(.92 0 0 .92 20.5 20.5)">
+          <rect x="128" y="238" width="256" height="36" rx="18"/>
+          <rect x="70" y="164" width="64" height="184" rx="28"/>
+          <rect x="378" y="164" width="64" height="184" rx="28"/>
+          <rect x="142" y="200" width="34" height="112" rx="17"/>
+          <rect x="336" y="200" width="34" height="112" rx="17"/>
+        </g>
+      </svg>
+    </span>
+    <span class="brand__text">
+      <span class="brand__name">Iron Tracker</span>
+      <span class="brand__sub" id="topbar-hint">дневник тренировок</span>
+    </span>
+  </div>
+  <div class="topbar__actions">
+    <button class="icon-btn" id="theme-toggle" aria-label="Переключить тему" title="Переключить тему">
+      <span data-icon="moon"></span>
+    </button>
+  </div>
+</header>
+
+<main id="view" class="view" aria-live="polite"></main>
+
+<nav class="tabs" role="tablist">
+  <div class="tabs__pill">
+    <button class="tab" role="tab" data-tab="workout"><span data-icon="dumbbell"></span><span class="tab__label">Тренировка</span></button>
+    <button class="tab" role="tab" data-tab="progress"><span data-icon="activity"></span><span class="tab__label">Прогресс</span></button>
+    <button class="tab" role="tab" data-tab="history"><span data-icon="history"></span><span class="tab__label">История</span></button>
+    <button class="tab" role="tab" data-tab="program"><span data-icon="sliders"></span><span class="tab__label">Программа</span></button>
+  </div>
+</nav>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<div id="note-modal" class="modal" hidden>
+  <div class="modal__overlay" data-action="close-modal"></div>
+  <div class="modal__card" role="dialog" aria-modal="true">
+    <div class="modal__grab" aria-hidden="true"></div>
+    <h2 class="modal__title" id="note-title">Завершить тренировку</h2>
+    <p class="modal__hint" id="note-hint">Добавь заметку — как прошло, самочувствие, рекорд. Необязательно.</p>
+    <textarea id="note-input" class="modal__textarea" placeholder="Например: «Спина не беспокоила, +2 повтора»" maxlength="200"></textarea>
+    <div class="modal__actions">
+      <button class="btn btn--ghost" data-action="close-modal">Отмена</button>
+      <button class="btn btn--primary" data-action="save-session">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<div id="ex-modal" class="modal modal--sheet" hidden>
+  <div class="modal__overlay" data-action="close-excard"></div>
+  <div class="modal__card modal__card--tall" role="dialog" aria-modal="true" aria-labelledby="ex-title">
+    <div class="modal__grab" aria-hidden="true"></div>
+    <div id="ex-body"></div>
+  </div>
+</div>
+
+<div id="skill-modal" class="modal modal--sheet" hidden>
+  <div class="modal__overlay" data-action="close-skill"></div>
+  <div class="modal__card modal__card--tall" role="dialog" aria-modal="true" aria-label="Элемент калистеники">
+    <div class="modal__grab" aria-hidden="true"></div>
+    <div id="skill-body"></div>
+  </div>
+</div>
+
+<div id="pick-modal" class="modal modal--sheet" hidden>
+  <div class="modal__overlay" data-action="close-expick"></div>
+  <div class="modal__card modal__card--tall" role="dialog" aria-modal="true" aria-labelledby="pick-title">
+    <div class="modal__grab" aria-hidden="true"></div>
+    <div class="sheet__head">
+      <div class="sheet__titles"><span class="sheet__kicker">Прогресс</span>
+        <h2 class="sheet__title" id="pick-title">Упражнение</h2></div>
+      <button class="icon-btn icon-btn--ghost" data-action="close-expick" aria-label="Закрыть"><span data-icon="x"></span></button>
+    </div>
+    <input id="expick-search" class="expick__search" type="search" placeholder="Найти упражнение" autocomplete="off">
+    <div id="expick-list" class="expick__list"></div>
+  </div>
+</div>
+
+<div id="confirm-modal" class="modal" hidden>
+  <div class="modal__overlay" data-action="confirm-cancel"></div>
+  <div class="modal__card" role="dialog" aria-modal="true">
+    <div class="modal__grab" aria-hidden="true"></div>
+    <h2 class="modal__title" id="confirm-title">Подтверди</h2>
+    <p class="modal__hint" id="confirm-text"></p>
+    <div class="modal__actions">
+      <button class="btn btn--ghost" data-action="confirm-cancel">Отмена</button>
+      <button class="btn btn--primary" id="confirm-ok" data-action="confirm-ok">Ок</button>
+    </div>
+  </div>
+</div>
+
+<canvas id="confetti" hidden></canvas>
+
+<input type="file" id="import-file" accept="application/json,.json" hidden>
+
+<!-- Демо-режим для записи рекламы: локальный адрес (localhost / 127.0.0.1 / file://)
+     или домашняя сеть (10.x, 172.16–31.x, 192.168.x — когда снимаем экран телефона),
+     и только с ?demo в адресе. На рабочем домене скрипт не грузится вовсе, поэтому
+     демо_режим.js намеренно не попадает в папку сборки для Netlify.
+     Список хостов держим в синхроне с проверкой в демо_режим.js. -->
+<script src="library.js"></script>
+<script src="programs.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
