@@ -1093,43 +1093,40 @@ details[open] summary::before { transform: rotate(45deg); }
 .distfield span { font-size: 10.5px; color: var(--muted); }
 .distfield:focus-within { border-color: var(--ink); }
 
-/* дни недели в плане: Пн … Вс */
-.weekplan { display: flex; gap: 5px; }
-.wdchip {
+/* дни недели: строки «день — тренировка» */
+.weekplan { display: flex; flex-direction: column; }
+.weekrow {
   appearance: none;
-  flex: 1;
-  height: 44px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface-2);
-  color: var(--muted);
-  font: inherit;
-  font-size: 12.5px; font-weight: 700; letter-spacing: -.01em;
-  cursor: pointer;
-  transition: background .16s, border-color .16s, color .16s, transform .1s;
-}
-.wdchip:active { transform: scale(.95); }
-.wdchip:hover { border-color: var(--line-strong); }
-.wdchip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--ink-text); }
-.wdchip:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-
-.weekplan__list {
-  display: flex; flex-direction: column;
-  margin: 14px 0 0; padding: 0;
-  list-style: none;
-}
-.weekplan__list li {
-  display: flex; align-items: baseline; gap: 10px;
-  padding: 7px 0;
+  width: 100%;
+  display: flex; align-items: center; gap: 10px;
+  padding: 11px 0;
+  background: transparent;
+  border: 0;
   border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
-.weekplan__list li:last-child { border-bottom: 0; padding-bottom: 0; }
-.weekplan__list b { width: 26px; flex: none; font-size: 12px; font-weight: 700; color: var(--muted); }
-.weekplan__list span { flex: 1; min-width: 0; color: var(--text); }
-.weekplan__list em { flex: none; font-style: normal; font-size: 11px; color: var(--dim); }
-.weekplan + .card__note, .weekplan__list + .card__note { margin-top: 12px; }
-.wdchip.is-on { background: var(--ink); border-color: var(--ink); color: var(--ink-text); }
+.weekrow:last-child { border-bottom: 0; padding-bottom: 4px; }
+.weekrow:hover .weekrow__name { color: var(--ink); }
+.weekrow:active { opacity: .7; }
+.weekrow__day {
+  width: 28px; flex: none;
+  font-family: var(--font-mono);
+  font-size: 12px; font-weight: 700; color: var(--muted);
+}
+.weekrow__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.weekrow__name {
+  font-size: 13.5px; font-weight: 650; letter-spacing: -.01em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.weekrow__meta { font-size: 11.5px; color: var(--muted); }
+.weekrow__chev { flex: none; color: var(--dim); display: grid; place-items: center; }
+.weekrow__chev .ico { width: 16px; height: 16px; }
+.weekrow.is-empty .weekrow__name { color: var(--dim); font-weight: 600; }
+.weekrow.is-empty .weekrow__day { color: var(--dim); }
+.weekplan + .card__note { margin-top: 12px; }
 
 /* каталог шаблонов */
 .tpl-grid { display: flex; flex-direction: column; gap: 8px; }
@@ -1717,6 +1714,13 @@ input[type="number"] { -moz-appearance: textfield; }
 .applybar__text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .applybar__text b { font-size: 13.5px; font-weight: 650; }
 .applybar__text span { font-size: 11.5px; color: var(--muted); }
+.applybar--stack { flex-direction: column; align-items: stretch; gap: 10px; }
+.applybar--stack .row { gap: 8px; }
+.applybar--stack .row .btn { flex: 1; justify-content: center; }
+@media (max-width: 359px) {
+  .applybar--stack .row { flex-direction: column; align-items: stretch; }
+  .applybar--stack .row .btn { width: 100%; }
+}
 
 /* текущая программа в «Моей программе» */
 .currentbar {
