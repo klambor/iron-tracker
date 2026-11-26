@@ -451,6 +451,7 @@ body.is-onboard .view { padding: 0; }
 }
 .wk.is-done { background: var(--ink); color: var(--ink-text); }
 .wk.is-extra { background: transparent; border-color: var(--line-strong); border-style: dashed; color: var(--muted); }
+.wk.is-plan { border-color: var(--line-strong); color: var(--text); }
 .wk.is-today { border-color: var(--ink); color: var(--text); }
 .wk.is-today.is-done { color: var(--ink-text); }
 
@@ -461,6 +462,13 @@ body.is-onboard .view { padding: 0; }
 }
 .hero__plan .ico { width: 15px; height: 15px; }
 .hero__plan.is-met { color: var(--good); }
+
+.hero__weekline {
+  margin: -10px 0 16px;
+  font-size: 12px;
+  color: var(--dim);
+  letter-spacing: .01em;
+}
 
 .statgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 18px; }
 .stat {
@@ -994,10 +1002,24 @@ details[open] summary::before { transform: rotate(45deg); }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .daycard2__count { flex: none; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.daycard2__wd {
+  flex: none;
+  min-width: 26px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 10.5px; font-weight: 700; letter-spacing: .02em;
+  text-align: center;
+  white-space: nowrap;
+}
+.daycard2__wd.is-empty { background: transparent; color: var(--dim); font-weight: 600; }
+@media (max-width: 359px) { .daycard2__wd { display: none; } }
 .daycard2__body { padding: 0 14px 14px; }
 
 .ex-row {
   padding: 12px 0;
+  scroll-margin-top: 96px;
   border-top: 1px solid var(--line);
   position: relative;
 }
@@ -1071,26 +1093,43 @@ details[open] summary::before { transform: rotate(45deg); }
 .distfield span { font-size: 10.5px; color: var(--muted); }
 .distfield:focus-within { border-color: var(--ink); }
 
-/* цель недели: пилюли 1..6 */
-.goalachips { display: flex; gap: 6px; }
-.goalachip {
+/* дни недели в плане: Пн … Вс */
+.weekplan { display: flex; gap: 5px; }
+.wdchip {
   appearance: none;
   flex: 1;
-  height: 46px;
+  height: 44px;
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: 12px;
   background: var(--surface-2);
   color: var(--muted);
   font: inherit;
-  font-size: 16px; font-weight: 700; letter-spacing: -.03em;
-  font-variant-numeric: tabular-nums;
+  font-size: 12.5px; font-weight: 700; letter-spacing: -.01em;
   cursor: pointer;
   transition: background .16s, border-color .16s, color .16s, transform .1s;
 }
-.goalachip:active { transform: scale(.96); }
-.goalachip:hover { border-color: var(--line-strong); }
-.goalachip.is-active { background: var(--ink); border-color: var(--ink); color: var(--ink-text); }
-.goalachips + .card__note { margin-top: 12px; }
+.wdchip:active { transform: scale(.95); }
+.wdchip:hover { border-color: var(--line-strong); }
+.wdchip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--ink-text); }
+.wdchip:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.weekplan__list {
+  display: flex; flex-direction: column;
+  margin: 14px 0 0; padding: 0;
+  list-style: none;
+}
+.weekplan__list li {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.weekplan__list li:last-child { border-bottom: 0; padding-bottom: 0; }
+.weekplan__list b { width: 26px; flex: none; font-size: 12px; font-weight: 700; color: var(--muted); }
+.weekplan__list span { flex: 1; min-width: 0; color: var(--text); }
+.weekplan__list em { flex: none; font-style: normal; font-size: 11px; color: var(--dim); }
+.weekplan + .card__note, .weekplan__list + .card__note { margin-top: 12px; }
+.wdchip.is-on { background: var(--ink); border-color: var(--ink); color: var(--ink-text); }
 
 /* каталог шаблонов */
 .tpl-grid { display: flex; flex-direction: column; gap: 8px; }

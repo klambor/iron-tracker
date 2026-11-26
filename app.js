@@ -8,9 +8,9 @@
 /* ---------- утилиты ---------- */
 const STORAGE_KEY = 'iron_tracker_v1';
 const THEME_KEY = 'iron_tracker_theme';
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.4.0';
 /** версия структуры данных: 2 — программы с библиотекой упражнений */
-const STATE_VERSION = 3;
+const STATE_VERSION = 4;
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -140,7 +140,7 @@ const normName = (name) => String(name == null ? '' : name).trim().toLowerCase()
 /** сколько силовых тренировок в неделю по умолчанию — дальше это настройка пользователя */
 const DEFAULT_WEEK_GOAL = 3;
 const WEEK_GOAL_MIN = 1;
-const WEEK_GOAL_MAX = 6;
+const WEEK_GOAL_MAX = 7;
 const clampWeekGoal = (value) => {
   const n = parseInt(value, 10);
   if (!n || n < 1) return DEFAULT_WEEK_GOAL;
@@ -421,6 +421,166 @@ function defaultDays() {
   return daysFromProgram(programById('home') || PROGRAMS[0], 'base', { mainSkill: 'handstand', skills: {} });
 }
 
+/* ---------- дни недели: в какой день какая тренировка ---------- */
+const WD_LETTERS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+const WD_TITLES = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
+const WD_INDEX = { 'Пн': 0, 'Вт': 1, 'Ср': 2, 'Чт': 3, 'Пт': 4, 'Сб': 5, 'Вс': 6 };
+/** на какие будни ставим дни, если программа не подсказала: 2 дня — Пн и Чт, 3 — Пн/Ср/Пт, 4 — Пн/Вт/Чт/Пт */
+const WD_PRESET = {
+  1: [0],
+  2: [0, 3],
+  3: [0, 2, 4],
+  4: [0, 1, 3, 4],
+  5: [0, 1, 2, 3, 4],
+  6: [0, 1, 2, 3, 4, 5],
+  7: [0, 1, 2, 3, 4, 5, 6]
+};
+
+const emptyWeekPlan = () => [null, null, null, null, null, null, null];
+
+/** 0 — понедельник, 6 — воскресенье */
+const weekdayIndex = (date) => (dayStart(date || new Date()).getDay() + 6) % 7;
+
+/** раскладка недели: семь ячеек, в каждой id дня программы или null */
+function weekPlan() {
+  const saved = Array.isArray(state.weekPlan) ? state.weekPlan : emptyWeekPlan();
+  return emptyWeekPlan().map((_, i) => {
+    const id = saved[i];
+    return id && dayById(id) ? id : null;
+  });
+}
+
+/** сколько тренировок закрывают план по этой раскладке (ЛФК не считаем) */
+function planGoal(plan, days) {
+  const list = days || state.program.days;
+  const counted = (plan || []).filter((id) => {
+    const day = id ? list.find((d) => d.id === id) : null;
+    return day && day.countsForPlan !== false;
+  }).length;
+  const filled = (plan || []).filter(Boolean).length;
+  return Math.max(WEEK_GOAL_MIN, Math.min(WEEK_GOAL_MAX, counted || filled || 1));
+}
+
+/** раскладка по умолчанию: сначала рекомендация программы, остальное — по сетке будней */
+function buildWeekPlan(days, programId, goal) {
+  const plan = emptyWeekPlan();
+  const list = (days || []).filter((day) => day && day.id);
+  if (!list.length) return plan;
+  const goalNum = parseInt(goal, 10);
+  const want = Math.max(list.length, Math.min(WEEK_GOAL_MAX, goalNum > 0 ? goalNum : list.length));
+  const program = programId ? programById(programId) : null;
+  const placed = new Set();
+
+  // «Пн — Тренировка А» из карточки программы
+  if (program && Array.isArray(program.schedule)) {
+    program.schedule.forEach((item) => {
+      const wd = WD_INDEX[item.day];
+      if (wd == null || plan[wd] || /отдых/i.test(item.text)) return;
+      const name = normName(item.text);
+      const day = list.find((d) => !placed.has(d.id) && normName(d.name).indexOf(name) === 0);
+      if (!day) return;
+      plan[wd] = day.id;
+      placed.add(day.id);
+    });
+  }
+
+  const slots = WD_PRESET[Math.min(7, want)] || WD_PRESET[7];
+  const free = slots.filter((wd) => !plan[wd]);
+  let cursor = 0;
+  // дни, которым ещё не досталось место
+  list.filter((day) => !placed.has(day.id)).forEach((day) => {
+    if (cursor >= free.length) return;
+    plan[free[cursor]] = day.id;
+    placed.add(day.id);
+    cursor += 1;
+  });
+  // дней в программе меньше, чем цель: повторяем по кругу
+  let repeat = 0;
+  slots.forEach((wd) => {
+    if (plan[wd] || plan.filter(Boolean).length >= want) return;
+    plan[wd] = list[repeat % list.length].id;
+    repeat += 1;
+  });
+  return plan;
+}
+
+/** смена раскладки руками: пересобираем цель и сохраняем */
+function setWeekPlan(plan, message) {
+  state.weekPlan = plan;
+  state.weeklyGoal = planGoal(plan, state.program.days);
+  save();
+  render();
+  if (message) toast(message);
+}
+
+/** какой день поставить в выбранный день недели: свободный, иначе — реже всех и не вчерашний */
+function dayForWeekday(plan, wd) {
+  const days = state.program.days;
+  const used = new Map();
+  plan.forEach((id) => { if (id) used.set(id, (used.get(id) || 0) + 1); });
+  const unused = days.filter((day) => !used.has(day.id));
+  if (unused.length) return unused[0];
+  let prevId = '';
+  for (let i = 1; i <= 7 && !prevId; i += 1) prevId = plan[(wd - i + 7) % 7] || '';
+  const byUse = days.slice().sort((a, b) => (used.get(a.id) || 0) - (used.get(b.id) || 0));
+  return byUse.find((day) => day.id !== prevId) || byUse[0];
+}
+
+/** тап по «Пн…Вс»: ставит день, которому ещё не нашлось места; повторный тап — отдых */
+function toggleWeekday(wd) {
+  if (!(wd >= 0 && wd < 7)) return;
+  const days = state.program.days;
+  if (!days.length) {
+    toast('Сначала добавь день программы');
+    return;
+  }
+  const plan = weekPlan();
+  if (plan[wd]) {
+    if (plan.filter(Boolean).length <= 1) {
+      toast('Оставь хотя бы один день недели');
+      return;
+    }
+    const removed = dayById(plan[wd]);
+    plan[wd] = null;
+    setWeekPlan(plan, WD_LETTERS[wd] + ' — отдых' + (removed ? ' · «' + removed.name + '»' : ''));
+    return;
+  }
+
+  plan[wd] = dayForWeekday(plan, wd).id;
+  // все дни программы уже стоят, а дней недели стало больше: раскладываем по кругу,
+  // чтобы тренировки чередовались, а не повторялись подряд
+  let next = plan;
+  if (days.every((day) => plan.indexOf(day.id) >= 0)) {
+    const weekdays = plan.map((id, i) => (id ? i : -1)).filter((i) => i >= 0).sort((a, b) => a - b);
+    next = emptyWeekPlan();
+    weekdays.forEach((slot, i) => { next[slot] = days[i % days.length].id; });
+  }
+  setWeekPlan(next, WD_LETTERS[wd] + ' · ' + dayById(next[wd]).name);
+}
+
+/** сегодня по плану: { wd, day } — с поиском вперёд, если сегодня отдых */
+function nextPlanSlot(plan) {
+  const slots = plan || weekPlan();
+  const today = weekdayIndex();
+  for (let i = 0; i < 7; i += 1) {
+    const wd = (today + i) % 7;
+    const id = slots[wd];
+    const day = id ? dayById(id) : null;
+    if (day) return { wd, day, today: i === 0 };
+  }
+  return null;
+}
+
+/** какую тренировку запускает большая кнопка: выбранную вручную, сегодняшнюю или следующую */
+function startDayId() {
+  if (ui.pickDayId && dayById(ui.pickDayId)) return ui.pickDayId;
+  const todayId = weekPlan()[weekdayIndex()];
+  if (todayId && dayById(todayId)) return todayId;
+  const next = nextPlanSlot();
+  if (next) return next.day.id;
+  return selectedDayId();
+}
+
 /** программа под текущий план недели: ближайшая по числу силовых */
 function programForGoal(goal) {
   const exact = PROGRAMS.find((p) => p.goal === goal);
@@ -503,6 +663,7 @@ function emptyState() {
     active: null,
     lastDayId: null,
     weeklyGoal: 2,
+    weekPlan: null,
     onboarded: false,
     mainSkill: 'handstand',
     skills: {},
@@ -597,6 +758,15 @@ function normalizeState(raw) {
   }
   // цель по силовым: у старых версий поля нет — ставим 3 и не считаем это первым запуском
   raw.weeklyGoal = clampWeekGoal(raw.weeklyGoal);
+  // дни недели: у старых версий раскладки нет — расставляем по программе
+  const knownIds = new Set(program.days.map((day) => day.id));
+  const savedPlan = Array.isArray(raw.weekPlan) && raw.weekPlan.length === 7 ? raw.weekPlan : null;
+  const planUsable = savedPlan
+    && savedPlan.some((id) => id && knownIds.has(id))
+    && savedPlan.every((id) => id == null || knownIds.has(id));
+  raw.weekPlan = planUsable
+    ? savedPlan.map((id) => (id && knownIds.has(id) ? id : null))
+    : buildWeekPlan(program.days, program.programId, raw.weeklyGoal);
   if (typeof raw.onboarded !== 'boolean') raw.onboarded = raw.sessions.length > 0;
   return raw;
 }
@@ -1414,7 +1584,8 @@ function applyProgramToState(program, level) {
   }));
   state.program = { days, programId: program.id, level: lvl };
   state.lastDayId = state.program.days.length ? state.program.days[0].id : null;
-  if (program.goal) state.weeklyGoal = clampWeekGoal(program.goal);
+  state.weekPlan = buildWeekPlan(days, program.id, program.goal || state.weeklyGoal);
+  state.weeklyGoal = planGoal(state.weekPlan, days);
   ui.openDays.clear();
 }
 
@@ -1950,16 +2121,17 @@ function finishOnboarding(opts) {
 
   if (start === 'auto') {
     applyProgramToState(rec.program, rec.level);
-    state.weeklyGoal = clampWeekGoal(rec.weekly);
     weekly = state.weeklyGoal;
   } else if (start === 'scratch') {
     state.program = { days: scratchDays(), programId: null, level: 'base' };
     state.lastDayId = state.program.days[0] ? state.program.days[0].id : null;
-    state.weeklyGoal = clampWeekGoal(rec.weekly);
+    state.weekPlan = buildWeekPlan(state.program.days, null, clampWeekGoal(rec.weekly));
+    state.weeklyGoal = planGoal(state.weekPlan, state.program.days);
     weekly = state.weeklyGoal;
   } else if (start === 'catalog') {
     state.program = { days: [], programId: null, level: 'base' };
     state.lastDayId = null;
+    state.weekPlan = emptyWeekPlan();
     state.weeklyGoal = clampWeekGoal(rec.weekly);
     weekly = state.weeklyGoal;
     ui.tab = 'program';
@@ -2013,12 +2185,11 @@ function dayBadge(day, index) {
   return String(index + 1);
 }
 
-/* ----- дни недели: 0 — пусто, 1 — силовая, 2 — тренировка вне плана ----- */
+/* ----- дни недели: 0 — пусто, 1 — силовая, 2 — тренировка вне плана; planned — день по расписанию ----- */
 function weekDays() {
   const start = weekStart(new Date());
   const today = dayStart(new Date()).getTime();
-  const letters = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-  const titles = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
+  const plan = weekPlan();
   return Array.from({ length: 7 }, (_, i) => {
     const from = new Date(start.getTime() + i * 86400000);
     const till = new Date(from.getTime() + 86400000);
@@ -2029,10 +2200,13 @@ function weekDays() {
       if (sessionCountsForPlan(s)) kind = 1;
       else if (kind === 0) kind = 2;
     });
+    const planDay = plan[i] ? dayById(plan[i]) : null;
     return {
       kind,
-      letter: letters[i],
-      title: titles[i],
+      letter: WD_LETTERS[i],
+      title: WD_TITLES[i],
+      planned: !!planDay,
+      planName: planDay ? planDay.name : '',
       today: from.getTime() === today,
       future: from.getTime() > today
     };
@@ -2051,13 +2225,24 @@ function viewIdle() {
       + '</div></div>';
   }
 
-  const pickId = selectedDayId();
+  const pickId = startDayId();
   const day = dayById(pickId);
   const last = day ? lastSessionByDay(day.id) : null;
   const goal = weeklyGoal();
   const done = weeklyDone();
   const goalMet = done >= goal;
   const left = Math.max(0, goal - done);
+  const plan = weekPlan();
+  const todayId = plan[weekdayIndex()];
+  const nextSlot = nextPlanSlot(plan);
+  const eyebrow = ui.pickDayId && dayById(ui.pickDayId)
+    ? 'Выбрано'
+    : (todayId && pickId === todayId
+      ? 'Сегодня'
+      : (nextSlot ? 'Следующая · ' + WD_LETTERS[nextSlot.wd] : 'Следующая'));
+  const weekLine = plan.filter(Boolean).length
+    ? plan.map((id, i) => (id && dayById(id) ? WD_LETTERS[i] : null)).filter(Boolean).join(' · ')
+    : 'дни не выбраны';
 
   const s30 = sessionsSince(30);
   const monthTotals = s30.reduce((acc, s) => {
@@ -2078,7 +2263,9 @@ function viewIdle() {
 
   const strip = weekDays().map((d) => (
     '<span class="wk' + (d.kind === 1 ? ' is-done' : (d.kind === 2 ? ' is-extra' : ''))
-    + (d.today ? ' is-today' : '') + '" title="' + esc(d.title) + '" aria-label="' + esc(d.title) + '">'
+    + (d.planned && d.kind !== 1 ? ' is-plan' : '')
+    + (d.today ? ' is-today' : '') + '" title="' + esc(d.title + (d.planName ? ' · ' + d.planName : ''))
+    + '" aria-label="' + esc(d.title + (d.planName ? ', ' + d.planName : '')) + '">'
     + esc(d.letter) + '</span>'
   )).join('');
 
@@ -2098,9 +2285,11 @@ function viewIdle() {
   const chips = days.map((item, i) => {
     const prev = lastSessionByDay(item.id);
     const head = prev ? sessionHeadline(prev) : null;
-    const meta = prev
-      ? fmtDate(prev.date) + ' · ' + head.value + (head.unit ? ' ' + head.unit : '')
-      : 'ещё не делал';
+    const wd = plan.indexOf(item.id);
+    const meta = (wd >= 0 ? WD_LETTERS[wd] + ' · ' : '')
+      + (prev
+        ? fmtDate(prev.date) + ' · ' + head.value + (head.unit ? ' ' + head.unit : '')
+        : 'ещё не делал');
     const exs = item.exercises.length;
     return '<button class="daycard' + (item.id === pickId ? ' is-active' : '') + '" data-action="pick-day" data-day="' + item.id + '">'
       + '<span class="daycard__badge">' + esc(dayBadge(item, i)) + '</span>'
@@ -2120,12 +2309,13 @@ function viewIdle() {
   return ''
     + pageHead('Тренировка', s30.length ? s30.length + ' ' + plural(s30.length, 'тренировка', 'тренировки', 'тренировок') + ' за 30 дней' : null)
     + '<section class="hero">'
-    + '<div class="hero__eyebrow">Следующая</div>'
+    + '<div class="hero__eyebrow">' + esc(eyebrow) + '</div>'
     + '<h1 class="hero__title">' + esc(day ? day.name : 'Выбери день') + '</h1>'
     + '<p class="hero__sub">' + esc(lastNote) + '</p>'
-    + '<div class="weekstrip" role="img" aria-label="' + esc(done + ' из ' + goal + ' силовых за эту неделю') + '">' + strip + '</div>'
+    + '<div class="weekstrip" role="img" aria-label="' + esc(done + ' из ' + goal + ' силовых за эту неделю · по плану: ' + weekLine) + '">' + strip + '</div>'
     + '<div class="hero__plan' + (goalMet ? ' is-met' : '') + '">'
     + (goalMet ? icon('check') : '') + '<span>' + esc(planText) + '</span></div>'
+    + '<p class="hero__weekline">' + esc('По плану: ' + weekLine) + '</p>'
     + '<button class="btn btn--primary btn--block btn--xl" data-action="start">' + icon('play') + 'Начать тренировку</button>'
     + firstRunHint
     + '</section>'
@@ -3014,7 +3204,16 @@ function viewProgramDetail() {
     + ' aria-pressed="' + (id === level ? 'true' : 'false') + '">' + esc(levelName(id)) + '</button>'
   )).join('');
 
-  const schedule = program.schedule.map((item) => (
+  // у применённой программы показываем свои дни недели, у каталога — рекомендацию
+  const myPlan = weekPlan();
+  const scheduleItems = isCurrent && myPlan.some(Boolean)
+    ? WD_LETTERS.map((letter, i) => {
+      const dayId = myPlan[i];
+      const rowDay = dayId ? dayById(dayId) : null;
+      return { day: letter, text: rowDay ? rowDay.name : 'отдых' };
+    })
+    : program.schedule;
+  const schedule = scheduleItems.map((item) => (
     '<div class="sched__row' + (/отдых/.test(item.text) ? ' is-rest' : '') + '">'
     + '<span class="sched__day">' + esc(item.day) + '</span>'
     + '<span class="sched__text">' + esc(item.text) + '</span></div>'
@@ -3108,8 +3307,13 @@ function viewProgramDetail() {
     + (isCurrent ? ' Сейчас программа идёт на уровне «' + esc(levelName(state.program.level)) + '» — изменения применятся после «Применить».' : '')
     + '</p></div></section>'
     + skillBlock
-    + '<section class="block"><div class="block__head"><h2>Расписание</h2></div>'
-    + '<div class="card card--flat"><div class="sched">' + schedule + '</div></div></section>'
+    + '<section class="block"><div class="block__head"><h2>Расписание</h2>'
+    + (isCurrent ? '<span class="block__hint">твои дни</span>' : '') + '</div>'
+    + '<div class="card card--flat"><div class="sched">' + schedule + '</div></div>'
+    + '<p class="card__note" style="margin:10px 2px 0">' + (isCurrent
+      ? 'Дни недели меняются в «Моей программе» — блок «Дни недели».'
+      : 'Это рекомендованное расписание. Свои дни выберешь после применения программы.') + '</p>'
+    + '</section>'
     + '<section class="block"><div class="block__head"><h2>Разминка</h2><span class="block__hint">5–10 мин</span></div>'
     + '<div class="card"><ul class="warmlist">' + warmup + '</ul>'
     + '<p class="card__note" style="margin-top:10px">Разминка не считается рабочими подходами и не идёт в историю.</p></div></section>'
@@ -3174,17 +3378,24 @@ function viewMyProgram() {
   const goal = weeklyGoal();
   const current = state.program.programId ? programById(state.program.programId) : null;
   const level = currentLevel();
+  const plan = weekPlan();
+  const wdOf = new Map();
+  plan.forEach((id, i) => { if (id && !wdOf.has(id)) wdOf.set(id, i); });
 
   const days = state.program.days.map((day, di) => {
     const exRows = day.exercises.map((ex, ei) => exRowHtml(ex, di, ei)).join('');
     const open = ui.openDays.has(day.id);
     const exCount = day.exercises.length;
+    const wd = wdOf.has(day.id) ? wdOf.get(day.id) : -1;
 
     return '<div class="daycard2' + (open ? ' is-open' : '') + '">'
       + '<button class="daycard2__head" data-action="toggle-day" data-day="' + di + '"'
       + ' aria-expanded="' + (open ? 'true' : 'false') + '">'
       + '<span class="daycard2__chev">' + icon('chevron') + '</span>'
       + '<span class="daycard2__title">' + esc(day.name) + '</span>'
+      + '<span class="daycard2__wd' + (wd < 0 ? ' is-empty' : '') + '" title="'
+      + esc(wd < 0 ? 'День не стоит в расписании недели' : WD_TITLES[wd]) + '">'
+      + (wd < 0 ? 'без дня' : WD_LETTERS[wd]) + '</span>'
       + '<span class="daycard2__count">'
       + (exCount ? exCount + ' ' + plural(exCount, 'упражнение', 'упражнения', 'упражнений') : 'пусто')
       + '</span>'
@@ -3233,20 +3444,33 @@ function viewMyProgram() {
       + '</div></section>';
   })() : '';
 
+  const wdChips = WD_LETTERS.map((letter, i) => {
+    const day = plan[i] ? dayById(plan[i]) : null;
+    return '<button class="wdchip' + (day ? ' is-on' : '') + '" data-action="weekday" data-wd="' + i + '"'
+      + ' aria-pressed="' + (day ? 'true' : 'false') + '"'
+      + ' title="' + esc(WD_TITLES[i] + (day ? ': ' + day.name : ': отдых')) + '">' + esc(letter) + '</button>';
+  }).join('');
+
+  const wdRows = plan.map((id, i) => {
+    const day = id ? dayById(id) : null;
+    if (!day) return '';
+    return '<li><b>' + esc(WD_LETTERS[i]) + '</b><span>' + esc(day.name) + '</span>'
+      + (day.countsForPlan === false ? '<em>вне плана</em>' : '') + '</li>';
+  }).filter(Boolean).join('');
+
+  const planBlock = ''
+    + '<section class="block block--tight"><div class="block__head"><h2>Дни недели</h2>'
+    + '<span class="block__hint">' + goal + ' ' + plural(goal, 'тренировка', 'тренировки', 'тренировок') + ' в неделю</span></div>'
+    + '<div class="card card--setting">'
+    + '<div class="weekplan" role="group" aria-label="В какие дни недели тренируешься">' + wdChips + '</div>'
+    + (wdRows ? '<ul class="weekplan__list">' + wdRows + '</ul>' : '')
+    + '<p class="card__note">Отметь дни, когда тренируешься. Приложение подскажет, какая тренировка сегодня и какая следующая. ЛФК и растяжка план силовых не закрывают.</p>'
+    + '</div></section>';
+
   return ''
     + currentCard
     + skillCard
-    + '<section class="block block--tight"><div class="block__head"><h2>План недели</h2>'
-    + '<span class="block__hint">' + goal + ' в неделю</span></div>'
-    + '<div class="card card--setting">'
-    + '<div class="goalachips" role="group" aria-label="Сколько силовых тренировок в неделю">'
-    + Array.from({ length: WEEK_GOAL_MAX }, (_, i) => i + 1).map((n) => (
-      '<button class="goalachip' + (n === goal ? ' is-active' : '') + '" data-action="set-goal" data-goal="' + n + '"'
-      + ' aria-pressed="' + (n === goal ? 'true' : 'false') + '">' + n + '</button>'
-    )).join('')
-    + '</div>'
-    + '<p class="card__note">Сколько силовых тренировок в неделю считаем планом. ЛФК, растяжка и бег в него не входят.</p>'
-    + '</div></section>'
+    + planBlock
     + '<div class="program-actions">'
     + '<button class="btn btn--primary btn--big btn--block" data-action="add-day">' + icon('plus') + 'Добавить день</button>'
     + '</div>'
@@ -3603,14 +3827,10 @@ document.addEventListener('click', (event) => {
     ui.progressExerciseKey = trigger.dataset.key;
     closeExercisePicker();
     render();
-  } else if (action === 'set-goal') {
-    state.weeklyGoal = clampWeekGoal(trigger.dataset.goal);
-    save();
-    render();
-    toast('План недели: ' + state.weeklyGoal + ' '
-      + plural(state.weeklyGoal, 'силовая тренировка', 'силовые тренировки', 'силовых тренировок'));
+  } else if (action === 'weekday') {
+    toggleWeekday(Number(trigger.dataset.wd));
   } else if (action === 'start') {
-    startSession(selectedDayId());
+    startSession(startDayId());
   } else if (action === 'finish') {
     finishSession();
   } else if (action === 'rest-start') {
@@ -3671,6 +3891,11 @@ document.addEventListener('click', (event) => {
       onOk() {
         ui.openDays.delete(day.id);
         state.program.days.splice(index, 1);
+        const plan = weekPlan().map((id) => (id === day.id ? null : id));
+        state.weekPlan = plan.some(Boolean)
+          ? plan
+          : buildWeekPlan(state.program.days, state.program.programId, state.weeklyGoal);
+        state.weeklyGoal = planGoal(state.weekPlan, state.program.days);
         save();
         render();
         toast('День удалён');
@@ -3978,6 +4203,7 @@ document.addEventListener('change', (event) => {
     const day = state.program.days[Number(el.dataset.day)];
     if (!day) return;
     day.countsForPlan = !!el.checked;
+    state.weeklyGoal = planGoal(weekPlan(), state.program.days);
     save();
     render();
     toast(day.countsForPlan ? 'День учитывается в плане недели' : 'День не закрывает план недели');
@@ -4061,6 +4287,8 @@ $$('.tab').forEach((btn) => {
   btn.addEventListener('click', () => {
     ui.tab = btn.dataset.tab;
     render();
+    // новая вкладка открывается сверху, а не на той же прокрутке
+    window.scrollTo(0, 0);
   });
 });
 
@@ -4251,5 +4479,6 @@ window.__IT__ = {
   openProgram, closeProgram, applyProgram, openExCard, closeExCard, paintExCard,
   progressHint, advanceSkill, toggleSkip, daysFromProgram, planLine, programCtx,
   applyProgramToState, refreshSkillProgram, findProgramExercise, materializeProgram,
-  sw, swStart, swPause, swReset, swWrite, runStats, entryScore, activeSummary
+  sw, swStart, swPause, swReset, swWrite, runStats, entryScore, activeSummary,
+  weekPlan, planGoal, buildWeekPlan, weekdayIndex, nextPlanSlot, toggleWeekday, startDayId
 };
