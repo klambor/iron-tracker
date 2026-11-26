@@ -21,7 +21,7 @@
 (function () {
   'use strict';
 
-  var CODE = 'CODE';
+  var CODE = 'klambor';
 
   if (!CODE || CODE === 'CODE') return;
   if (/[?&]demo\b/.test(location.search)) return;
