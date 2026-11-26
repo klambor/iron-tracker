@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- CSP дублируется в мете: на GitHub Pages нельзя задать заголовки ответа.
      frame-ancestors в meta не работает — от встраивания защищает theme-init.js. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.goatcounter.com; font-src 'self'; connect-src 'self' https://*.goatcounter.com; media-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Iron Tracker — дневник тренировок</title>
@@ -22,6 +22,9 @@
 <link rel="preload" href="unbounded-cyrillic-600.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script src="theme-init.js"></script>
+<!-- Анонимный счётчик посещений: без кук, локальные адреса не считает. Единственный
+     внешний домен в CSP — goatcounter.com, и только для одного запроса-пикселя. -->
+<script src="counter.js"></script>
 </head>
 <body>
 

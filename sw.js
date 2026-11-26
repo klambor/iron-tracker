@@ -1,9 +1,11 @@
 /* Iron Tracker — офлайн-кеш. Меняй версию при обновлении файлов. */
-const CACHE = 'iron-tracker-v27';
+const CACHE = 'iron-tracker-v28';
 const ASSETS = [
   './',
   './index.html',
   './theme-init.js',
+  './counter.js',
+  './goatcounter.js',
   './style.css',
   './app.js',
   './library.js',
