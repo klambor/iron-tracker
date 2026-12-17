@@ -8,9 +8,9 @@
 /* ---------- утилиты ---------- */
 const STORAGE_KEY = 'iron_tracker_v1';
 const THEME_KEY = 'iron_tracker_theme';
-const APP_VERSION = '2.5.0';
-/** версия структуры данных: 2 — программы с библиотекой упражнений */
-const STATE_VERSION = 4;
+const APP_VERSION = '2.6.0';
+/** версия структуры данных: 5 — в одном дне недели может быть несколько тренировок */
+const STATE_VERSION = 5;
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -149,9 +149,65 @@ const clampWeekGoal = (value) => {
 /** план недели текущего пользователя */
 const weeklyGoal = () => clampWeekGoal(state && state.weeklyGoal);
 
-/** дни ЛФК/растяжки по умолчанию не закрывают недельный план силовых */
+/** дни ЛФК/растяжки и бега по умолчанию не закрывают недельный план силовых */
 const LFK_NAME_RE = /лфк|растяж|мобилит|замин|размин|дыхат|восстанов|stretch|mobility|recovery/i;
-const defaultCountsForPlan = (name) => !LFK_NAME_RE.test(String(name == null ? '' : name));
+const RUN_NAME_RE = /^бег(?:\s+\d+(?:[.,]\d+)?\s*км)?$/i;
+const RUN_DIST_RE = /(\d+(?:[.,]\d+)?)\s*км/i;
+const GENERIC_EX_NAMES = ['новое упражнение', 'упражнение', ''];
+const defaultCountsForPlan = (name) => {
+  const text = String(name == null ? '' : name);
+  return !LFK_NAME_RE.test(text)
+    && !/(^|\s)бег(\s|$)/i.test(text)
+    && !/^бег(?:\s|$|\d)/i.test(text.trim());
+};
+
+/* ---------- бег: одна дистанция — одно упражнение ---------- */
+/** дистанция из названия: «Бег 3км», «Бег 3,5 км» → километры */
+function runDistanceFromText(text) {
+  const match = String(text == null ? '' : text).replace(',', '.').match(RUN_DIST_RE);
+  return match ? num(match[1]) : 0;
+}
+
+function looksLikeRun(name, type, libId) {
+  const text = String(name == null ? '' : name).trim();
+  return type === 'run' || libId === 'run'
+    || /^бег(?:\s|$|\d)/i.test(text)
+    || /(^|\s)бег(\s|$)/i.test(text);
+}
+
+const runNameFor = (dist) => (num(dist) > 0 ? 'Бег ' + fmtKm(dist) + ' км' : 'Бег');
+
+/** упражнение программы: если это бег — один тип, дистанция и каноничное имя */
+function normalizeRunExercise(ex, fallbackName) {
+  if (!ex) return false;
+  const name = String(ex.name == null ? '' : ex.name).trim();
+  if (!looksLikeRun(name, ex.type, ex.libId)) return false;
+  const dist = num(ex.dist) || runDistanceFromText(name) || runDistanceFromText(fallbackName);
+  ex.type = 'run';
+  ex.unit = 'км';
+  if (dist > 0) ex.dist = String(dist);
+  if (dist > 0 || RUN_NAME_RE.test(name) || GENERIC_EX_NAMES.indexOf(name.toLowerCase()) >= 0) {
+    ex.name = runNameFor(dist);
+  }
+  return true;
+}
+
+/** запись в истории/активной тренировке: та же логика, дистанция дописывается в подходы */
+function normalizeRunEntry(entry, fallbackName) {
+  if (!entry) return false;
+  const name = String(entry.name == null ? '' : entry.name).trim();
+  if (!looksLikeRun(name, exType(entry), entry.libId)) return false;
+  let dist = 0;
+  (entry.sets || []).forEach((set) => { if (num(set.dist) > dist) dist = num(set.dist); });
+  if (!dist) dist = runDistanceFromText(name) || runDistanceFromText(fallbackName);
+  entry.type = 'run';
+  entry.unit = 'км';
+  if (dist > 0) (entry.sets || []).forEach((set) => { if (!(num(set.dist) > 0)) set.dist = dist; });
+  if (dist > 0 || RUN_NAME_RE.test(name) || GENERIC_EX_NAMES.indexOf(name.toLowerCase()) >= 0) {
+    entry.name = runNameFor(dist);
+  }
+  return true;
+}
 
 /** сравнение одного подхода с прошлым разом: 'up' | 'eq' | 'down' | '' */
 function setTrend(value, prevValue) {
@@ -302,6 +358,7 @@ const ICONS = {
   chevron: '<path d="m9 18 6-6-6-6"/>',
   trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  share: '<path d="M12 15V3m-4 4 4-4 4 4M6 11H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
   sheet: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h8"/>',
   sparkles: '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>',
@@ -438,29 +495,32 @@ const WD_PRESET = {
   7: [0, 1, 2, 3, 4, 5, 6]
 };
 
-const emptyWeekPlan = () => [null, null, null, null, null, null, null];
+const emptyWeekPlan = () => [[], [], [], [], [], [], []];
 
 /** 0 — понедельник, 6 — воскресенье */
 const weekdayIndex = (date) => (dayStart(date || new Date()).getDay() + 6) % 7;
 
-/** раскладка недели: семь ячеек, в каждой id дня программы или null */
+/** раскладка недели: семь ячеек, в каждой массив id дней программы (может быть несколько) */
 function weekPlan() {
   const saved = Array.isArray(state.weekPlan) ? state.weekPlan : emptyWeekPlan();
   return emptyWeekPlan().map((_, i) => {
-    const id = saved[i];
-    return id && dayById(id) ? id : null;
+    const cell = saved[i];
+    const ids = Array.isArray(cell) ? cell : (cell ? [cell] : []);
+    return ids.filter((id, j) => id && dayById(id) && ids.indexOf(id) === j);
   });
 }
 
-/** сколько тренировок закрывают план по этой раскладке (ЛФК не считаем) */
+/** сколько силовых тренировок закрывают план по этой раскладке (ЛФК и бег не считаем) */
 function planGoal(plan, days) {
   const list = days || state.program.days;
-  const counted = (plan || []).filter((id) => {
-    const day = id ? list.find((d) => d.id === id) : null;
-    return day && day.countsForPlan !== false;
-  }).length;
-  const filled = (plan || []).filter(Boolean).length;
-  return Math.max(WEEK_GOAL_MIN, Math.min(WEEK_GOAL_MAX, counted || filled || 1));
+  let counted = 0;
+  (plan || []).forEach((cell) => {
+    (Array.isArray(cell) ? cell : (cell ? [cell] : [])).forEach((id) => {
+      const day = list.find((d) => d.id === id);
+      if (day && day.countsForPlan !== false) counted += 1;
+    });
+  });
+  return Math.max(WEEK_GOAL_MIN, Math.min(WEEK_GOAL_MAX, counted || 1));
 }
 
 /** раскладка по умолчанию: сначала рекомендация программы, остальное — по сетке будней */
@@ -472,35 +532,41 @@ function buildWeekPlan(days, programId, goal) {
   const want = Math.max(list.length, Math.min(WEEK_GOAL_MAX, goalNum > 0 ? goalNum : list.length));
   const program = programId ? programById(programId) : null;
   const placed = new Set();
+  const put = (wd, id) => {
+    if (plan[wd].indexOf(id) >= 0) return;
+    plan[wd].push(id);
+  };
 
   // «Пн — Тренировка А» из карточки программы
   if (program && Array.isArray(program.schedule)) {
     program.schedule.forEach((item) => {
       const wd = WD_INDEX[item.day];
-      if (wd == null || plan[wd] || /отдых/i.test(item.text)) return;
+      if (wd == null || plan[wd].length || /отдых/i.test(item.text)) return;
       const name = normName(item.text);
       const day = list.find((d) => !placed.has(d.id) && normName(d.name).indexOf(name) === 0);
       if (!day) return;
-      plan[wd] = day.id;
+      put(wd, day.id);
       placed.add(day.id);
     });
   }
 
   const slots = WD_PRESET[Math.min(7, want)] || WD_PRESET[7];
-  const free = slots.filter((wd) => !plan[wd]);
+  const free = slots.filter((wd) => !plan[wd].length);
   let cursor = 0;
   // дни, которым ещё не досталось место
   list.filter((day) => !placed.has(day.id)).forEach((day) => {
     if (cursor >= free.length) return;
-    plan[free[cursor]] = day.id;
+    put(free[cursor], day.id);
     placed.add(day.id);
     cursor += 1;
   });
   // дней в программе меньше, чем цель: повторяем по кругу
   let repeat = 0;
+  let placedCount = plan.reduce((n, cell) => n + cell.length, 0);
   slots.forEach((wd) => {
-    if (plan[wd] || plan.filter(Boolean).length >= want) return;
-    plan[wd] = list[repeat % list.length].id;
+    if (plan[wd].length || placedCount >= want) return;
+    put(wd, list[repeat % list.length].id);
+    placedCount += 1;
     repeat += 1;
   });
   return plan;
@@ -508,8 +574,8 @@ function buildWeekPlan(days, programId, goal) {
 
 /** смена раскладки руками: пересобираем цель и сохраняем */
 function setWeekPlan(plan, message) {
-  state.weekPlan = plan;
-  state.weeklyGoal = planGoal(plan, state.program.days);
+  state.weekPlan = plan.map((cell) => (Array.isArray(cell) ? cell.slice() : (cell ? [cell] : [])));
+  state.weeklyGoal = planGoal(state.weekPlan, state.program.days);
   save();
   render();
   if (message) toast(message);
@@ -575,15 +641,24 @@ function paintWeekPick() {
 
   const current = plan[pick.wd];
   const myDays = state.program.days.map((day) => {
-    const when = plan.map((id, i) => (id === day.id ? WD_LETTERS[i] : null)).filter(Boolean).join(' · ');
+    const when = plan.map((ids, i) => (ids.indexOf(day.id) >= 0 ? WD_LETTERS[i] : null)).filter(Boolean).join(' · ');
     const count = day.exercises.length;
+    const assigned = current.indexOf(day.id) >= 0;
     const meta = (when ? when + ' · ' : '')
       + (count ? count + ' ' + plural(count, 'упражнение', 'упражнения', 'упражнений') : 'пусто')
       + (day.countsForPlan === false ? ' · вне плана' : '');
-    return '<button class="expick__row" data-action="week-pick-day" data-day="' + esc(day.id) + '">'
+    return '<button class="expick__row weekpick__row' + (assigned ? ' is-active' : '') + '" data-action="week-pick-day" data-day="' + esc(day.id) + '"'
+      + ' aria-pressed="' + (assigned ? 'true' : 'false') + '">'
       + '<span class="expick__row-body"><span class="expick__row-name">' + esc(day.name) + '</span>'
       + '<span class="expick__row-meta">' + esc(meta) + '</span></span>'
-      + '<span class="expick__row-ok">' + (current === day.id ? icon('check') : '') + '</span></button>';
+      + '<span class="expick__row-ok">' + (assigned ? icon('check') : '') + '</span></button>';
+  }).join('');
+
+  const dailyChips = state.program.days.map((day) => {
+    const every = plan.every((ids) => ids.indexOf(day.id) >= 0);
+    return '<button class="chip chip--sm weekpick__daily' + (every ? ' is-on' : '') + '"'
+      + ' data-action="week-pick-daily" data-day="' + esc(day.id) + '"'
+      + ' aria-pressed="' + (every ? 'true' : 'false') + '">' + esc(day.name) + '</button>';
   }).join('');
 
   const programs = PROGRAMS.map((program) => (
@@ -595,23 +670,53 @@ function paintWeekPick() {
   )).join('');
 
   body.innerHTML = weekSheetHead('Шаг 1 из 2 · ' + WD_LETTERS[pick.wd], firstUp(WD_TITLES[pick.wd]))
-    + '<p class="sheet__text">Какую тренировку поставить на ' + esc(WD_LETTERS[pick.wd]) + '?</p>'
+    + '<p class="sheet__text">Что делаешь в ' + esc(WD_TITLES[pick.wd]) + '? Можно выбрать несколько: например, ЛФК, бег и силовую. Нажми на строку, чтобы добавить или убрать.</p>'
     + '<div class="sheet__block"><h3>Мои тренировки</h3>'
     + '<div class="expick__list">' + (myDays || '<p class="card__note">Своих дней пока нет — возьми готовый день из программы ниже.</p>') + '</div></div>'
+    + (dailyChips ? '<div class="sheet__block"><h3>Каждый день</h3>'
+      + '<p class="card__note" style="margin-bottom:8px">Поставь ЛФК и бег сразу на все семь дней — или убери их оттуда одним тапом.</p>'
+      + '<div class="weekpick__dailyrow">' + dailyChips + '</div></div>' : '')
     + '<div class="sheet__block"><h3>Взять день из программы</h3><div class="expick__list">' + programs + '</div></div>'
-    + (current ? '<div class="sheet__block"><button class="btn btn--sm btn--block" data-action="week-rest">'
-      + icon('x') + 'Поставить отдых</button></div>' : '');
+    + '<div class="modal__actions" style="margin-top:14px">'
+    + (current.length ? '<button class="btn btn--ghost" data-action="week-rest">' + icon('x') + 'Очистить день</button>' : '')
+    + '<button class="btn btn--primary" data-action="close-weekpick">Готово</button></div>';
   hydrateIcons(body);
 }
 
-/** ставит тренировку (или отдых) в выбранный день недели */
+/** ставит ровно эту тренировку в выбранный день недели (для старого API/тестов) */
 function assignWeekDay(dayId, message) {
   const pick = ui.weekPick;
   if (!pick) return;
   const plan = weekPlan();
-  plan[pick.wd] = dayId;
+  plan[pick.wd] = dayId ? [dayId] : [];
   setWeekPlan(plan, message);
   closeWeekPick();
+}
+
+/** добавляет/убирает тренировку в выбранном дне недели, не закрывая шторку */
+function toggleWeekDay(dayId) {
+  const pick = ui.weekPick;
+  if (!pick) return;
+  const plan = weekPlan();
+  const cell = plan[pick.wd];
+  const at = cell.indexOf(dayId);
+  if (at >= 0) cell.splice(at, 1);
+  else cell.push(dayId);
+  setWeekPlan(plan);
+  paintWeekPick();
+}
+
+/** ставит тренировку на все семь дней (или снимает её со всех, если она уже везде) */
+function toggleWeekDayEverywhere(dayId) {
+  const plan = weekPlan();
+  const everywhere = plan.every((cell) => cell.indexOf(dayId) >= 0);
+  plan.forEach((cell) => {
+    const at = cell.indexOf(dayId);
+    if (everywhere && at >= 0) cell.splice(at, 1);
+    else if (!everywhere && at < 0) cell.push(dayId);
+  });
+  setWeekPlan(plan, everywhere ? 'Убрал со всех дней' : 'Поставил на каждый день');
+  paintWeekPick();
 }
 
 /** берёт день из каталога: уже добавленный использует, новый — копирует в мои дни */
@@ -627,29 +732,49 @@ function addProgramDayToWeek(programId, key) {
     day = fresh;
     state.program.days.push(day);
   }
-  assignWeekDay(day.id, WD_LETTERS[pick.wd] + ' · ' + day.name);
+  const plan = weekPlan();
+  if (plan[pick.wd].indexOf(day.id) < 0) plan[pick.wd].push(day.id);
+  setWeekPlan(plan, WD_LETTERS[pick.wd] + ' · ' + day.name);
+  pick.program = null;
+  paintWeekPick();
 }
 
-/** сегодня по плану: { wd, day } — с поиском вперёд, если сегодня отдых */
+/** отмечает тренировку этого дня выполненной в конкретную дату */
+function dayDoneOn(dayId, date) {
+  const from = dayStart(date || new Date()).getTime();
+  const till = from + 86400000;
+  return state.sessions.some((session) => {
+    const time = new Date(session.date).getTime();
+    return time >= from && time < till && session.dayId === dayId;
+  });
+}
+
+/** сегодня по плану: { wd, day } — с поиском вперёд, если сегодня отдых или всё уже сделано */
 function nextPlanSlot(plan) {
   const slots = plan || weekPlan();
   const today = weekdayIndex();
   for (let i = 0; i < 7; i += 1) {
     const wd = (today + i) % 7;
-    const id = slots[wd];
-    const day = id ? dayById(id) : null;
-    if (day) return { wd, day, today: i === 0 };
+    const ids = slots[wd] || [];
+    for (let j = 0; j < ids.length; j += 1) {
+      const day = dayById(ids[j]);
+      if (!day) continue;
+      if (i === 0 && dayDoneOn(day.id, new Date())) continue;
+      return { wd, day, today: i === 0 };
+    }
   }
   return null;
 }
 
-/** какую тренировку запускает большая кнопка: выбранную вручную, сегодняшнюю или следующую */
+/** какую тренировку запускает большая кнопка: выбранную вручную, сегодняшнюю невыполненную или следующую */
 function startDayId() {
   if (ui.pickDayId && dayById(ui.pickDayId)) return ui.pickDayId;
-  const todayId = weekPlan()[weekdayIndex()];
-  if (todayId && dayById(todayId)) return todayId;
+  const todayIds = weekPlan()[weekdayIndex()];
+  const pending = todayIds.find((id) => dayById(id) && !dayDoneOn(id, new Date()));
+  if (pending) return pending;
   const next = nextPlanSlot();
   if (next) return next.day.id;
+  if (todayIds.length && dayById(todayIds[0])) return todayIds[0];
   return selectedDayId();
 }
 
@@ -689,7 +814,7 @@ function exThumb(lib) {
   return '<span class="thumb" aria-hidden="true">'
     + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'
     + patternPath(cat) + '</svg>'
-    + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" onerror="this.remove()">' : '')
+    + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy">' : '')
     + '</span>';
 }
 
@@ -702,7 +827,7 @@ function mediaBlock(lib) {
     ? '<div class="media"><div class="media__strip" data-strip>'
       + images.map((src, i) => (
         '<img class="media__img" src="' + esc(src) + '" alt="' + esc(lib.name) + ', кадр ' + (i + 1) + '"'
-        + ' loading="lazy" onerror="hideBrokenExerciseImage(this)">'
+        + ' loading="lazy">'
       )).join('')
       + '</div>'
       + (images.length > 1 ? '<div class="media__dots">' + images.map((_, i) => (
@@ -795,6 +920,7 @@ function normalizeState(raw) {
       if (typeof ex.note !== 'string') ex.note = '';
       const restSec = parseInt(ex.rest, 10);
       ex.rest = Number.isFinite(restSec) && restSec >= 30 ? Math.min(600, restSec) : 90;
+      normalizeRunExercise(ex, day.name);
     });
   });
   if (program.programId === 'skills' && raw.program.days.some((day) => day.exercises.some((ex) =>
@@ -809,6 +935,7 @@ function normalizeState(raw) {
       if (!EX_TYPES.some((t) => t.id === e.type)) e.type = 'reps';
       if (!e.unit) e.unit = typeUnit(e.type);
       if (typeof e.libId !== 'string') e.libId = libIdByName(e.name) || '';
+      normalizeRunEntry(e, s.dayName);
     });
     if (typeof s.note !== 'string') s.note = '';
     if (typeof s.duration !== 'number') s.duration = 0;
@@ -822,6 +949,7 @@ function normalizeState(raw) {
     raw.active.entries.forEach((entry) => {
       if (typeof entry.libId !== 'string') entry.libId = libIdByName(entry.name) || '';
       if (!Number.isFinite(parseInt(entry.rest, 10))) entry.rest = 90;
+      normalizeRunEntry(entry, raw.active.dayName);
     });
   }
   if (raw.active && typeof raw.active.countsForPlan !== 'boolean') {
@@ -830,14 +958,17 @@ function normalizeState(raw) {
   }
   // цель по силовым: у старых версий поля нет — ставим 3 и не считаем это первым запуском
   raw.weeklyGoal = clampWeekGoal(raw.weeklyGoal);
-  // дни недели: у старых версий раскладки нет — расставляем по программе
+  // дни недели: теперь в каждой ячейке массив id — в один день можно поставить
+  // несколько тренировок (ЛФК, бег, силовая). Старый формат «один id или null» тоже понятен
   const knownIds = new Set(program.days.map((day) => day.id));
-  const savedPlan = Array.isArray(raw.weekPlan) && raw.weekPlan.length === 7 ? raw.weekPlan : null;
-  const planUsable = savedPlan
-    && savedPlan.some((id) => id && knownIds.has(id))
-    && savedPlan.every((id) => id == null || knownIds.has(id));
-  raw.weekPlan = planUsable
-    ? savedPlan.map((id) => (id && knownIds.has(id) ? id : null))
+  const rawPlan = Array.isArray(raw.weekPlan) && raw.weekPlan.length === 7 ? raw.weekPlan : null;
+  const wasMulti = !!rawPlan && rawPlan.every((cell) => Array.isArray(cell));
+  const savedPlan = rawPlan ? rawPlan.map((cell) => {
+    const ids = Array.isArray(cell) ? cell : (cell ? [cell] : []);
+    return ids.filter((id, i) => id && knownIds.has(id) && ids.indexOf(id) === i);
+  }) : null;
+  raw.weekPlan = savedPlan && (wasMulti || savedPlan.some((cell) => cell.length))
+    ? savedPlan
     : buildWeekPlan(program.days, program.programId, raw.weeklyGoal);
   if (typeof raw.onboarded !== 'boolean') raw.onboarded = raw.sessions.length > 0;
   return raw;
@@ -849,6 +980,7 @@ function load() {
     if (!raw) return normalizeState(emptyState());
     return normalizeState(JSON.parse(raw));
   } catch (err) {
+    console.error('Iron Tracker: не смог загрузить данные', err && err.stack ? err.stack : err);
     return normalizeState(emptyState());
   }
 }
@@ -922,10 +1054,33 @@ function lastSessionByDay(dayId) {
   return null;
 }
 
+/** ссылка на упражнение для сравнения с историей: id + имя + тип */
+function exRef(ref) {
+  if (typeof ref === 'string') {
+    const ex = findProgramExercise(ref);
+    return { id: ref, name: ex ? ex.name : '', type: ex ? exType(ex) : '' };
+  }
+  return {
+    id: ref ? (ref.id || ref.exerciseId || '') : '',
+    name: ref && ref.name ? ref.name : '',
+    type: ref ? exType(ref) : ''
+  };
+}
+
+/** запись истории относится к упражнению: по id или, если день пересоздали, по имени и типу */
+function entryMatches(entry, ref, type) {
+  if (!entry || !ref) return false;
+  const wantType = type || ref.type;
+  if (ref.id && entry.exerciseId === ref.id && (!wantType || exType(entry) === wantType)) return true;
+  return !!ref.name && normName(entry.name) === normName(ref.name)
+    && (!wantType || exType(entry) === wantType);
+}
+
 /** последняя тренировка, где это упражнение реально делалось */
-function prevEntry(exerciseId) {
+function prevEntry(ref) {
+  const target = exRef(ref);
   for (let i = state.sessions.length - 1; i >= 0; i -= 1) {
-    const entry = state.sessions[i].entries.find((item) => item.exerciseId === exerciseId);
+    const entry = state.sessions[i].entries.find((item) => entryMatches(item, target));
     if (entry && entry.sets.some((set) => num(set.reps) > 0)) return { session: state.sessions[i], entry };
   }
   return null;
@@ -1022,17 +1177,19 @@ function entryScore(entry) {
 }
 
 /** лучший результат упражнения до этой тренировки; сравниваем только записи того же типа учёта */
-function bestForExercise(exerciseId, type) {
+function bestForExercise(ref, type) {
+  const target = exRef(ref);
   return state.sessions.reduce((best, s) => {
-    const entry = s.entries.find((e) => e.exerciseId === exerciseId && exType(e) === type);
+    const entry = s.entries.find((e) => entryMatches(e, target, type) && exType(e) === type);
     if (!entry) return best;
     return Math.max(best, entryScore(entry));
   }, 0);
 }
 
 /** есть ли с чем сравнивать: упражнение этого типа уже делали раньше */
-function everDone(exerciseId, type) {
-  return state.sessions.some((s) => s.entries.some((e) => e.exerciseId === exerciseId
+function everDone(ref, type) {
+  const target = exRef(ref);
+  return state.sessions.some((s) => s.entries.some((e) => entryMatches(e, target, type)
     && exType(e) === type && e.sets.some((set) => num(set.reps) > 0)));
 }
 
@@ -1395,7 +1552,7 @@ function swWrite(keepRunning) {
   const type = exType(entry);
   // «Бег»: если дистанция пустая — берём ту же, что была в этом подходе в прошлый раз
   if (type === 'run' && !(num(set.dist) > 0)) {
-    const prev = prevEntry(entry.exerciseId);
+    const prev = prevEntry(entry);
     const was = prev && prev.entry.sets[target.si] ? num(prev.entry.sets[target.si].dist) : 0;
     if (was > 0) {
       set.dist = String(was);
@@ -1439,7 +1596,7 @@ function startSession(dayId) {
     entries: day.exercises.map((ex) => {
       const type = exType(ex);
       // «Бег»: дистанцию подставляем заранее — из программы, а если там пусто, с прошлого раза
-      const prev = type === 'run' ? prevEntry(ex.id) : null;
+      const prev = type === 'run' ? prevEntry(ex) : null;
       const prevSets = prev ? prev.entry.sets : [];
       const planned = num(ex.dist);
       return {
@@ -1506,8 +1663,8 @@ function countRecords(entries) {
   // сравнение с лучшим результатом ДО этой тренировки; первый раз за упражнение — не рекорд
   return entries.reduce((acc, entry) => {
     const type = exType(entry);
-    if (!everDone(entry.exerciseId, type)) return acc;
-    return entryScore(entry) > bestForExercise(entry.exerciseId, type) ? acc + 1 : acc;
+    if (!everDone(entry, type)) return acc;
+    return entryScore(entry) > bestForExercise(entry, type) ? acc + 1 : acc;
   }, 0);
 }
 
@@ -1764,6 +1921,15 @@ function findProgramExercise(exId) {
   return entry || null;
 }
 
+/** переименование упражнения программы подтягивает историю и активную тренировку с тем же id */
+function renameExercise(ex, newName) {
+  if (!ex || ex.name === newName) return;
+  ex.name = newName;
+  const apply = (entry) => { if (entry.exerciseId === ex.id) entry.name = newName; };
+  state.sessions.forEach((session) => session.entries.forEach(apply));
+  if (state.active) state.active.entries.forEach(apply);
+}
+
 /** карточка упражнения: медиа, техника, ошибки, мышцы, оборудование */
 function openExCard(libId, exId, plan) {
   const lib = exById(libId) || (exId ? exById((findProgramExercise(exId) || {}).libId) : null);
@@ -1843,7 +2009,7 @@ function progressHint(ex) {
   if (!ex || !ex.reps || isSkillSlot(ex)) return null;
   const range = rangeOf(ex.reps);
   if (!range) return null;
-  const prev = prevEntry(ex.id);
+  const prev = prevEntry(ex);
   if (!prev) return null;
   const filled = prev.entry.sets.filter((set) => num(set.reps) > 0);
   if (!filled.length) return null;
@@ -1991,7 +2157,7 @@ function openExercisePicker() {
   modal.hidden = false;
   if (search) search.value = '';
   paintExercisePicker('');
-  setTimeout(() => { try { search.focus(); } catch (err) {} }, 80);
+  // клавиатуру не поднимаем: поиск получит фокус, только когда сам на него нажмёшь
 }
 
 function closeExercisePicker() {
@@ -2281,7 +2447,14 @@ function dayBadge(day, index) {
   return String(index + 1);
 }
 
-/* ----- дни недели: 0 — пусто, 1 — силовая, 2 — тренировка вне плана; planned — день по расписанию ----- */
+/** подпись дней недели для карточки: «Пн · Ср · Пт» или «каждый день» */
+function weekdaysLabel(wds) {
+  if (!wds || !wds.length) return '';
+  if (wds.length === 7) return 'каждый день';
+  return wds.map((i) => WD_LETTERS[i]).join(' · ');
+}
+
+/* ----- дни недели: 0 — пусто, 1 — всё по плану сделано / силовая, 2 — тренировка вне плана, 3 — частично ----- */
 function weekDays() {
   const start = weekStart(new Date());
   const today = dayStart(new Date()).getTime();
@@ -2289,20 +2462,35 @@ function weekDays() {
   return Array.from({ length: 7 }, (_, i) => {
     const from = new Date(start.getTime() + i * 86400000);
     const till = new Date(from.getTime() + 86400000);
-    let kind = 0;
+    const plannedIds = plan[i] || [];
+    const planned = plannedIds.map(dayById).filter(Boolean);
+    const doneIds = new Set();
+    let hasStrength = false;
+    let hasExtra = false;
     state.sessions.forEach((s) => {
       const t = new Date(s.date).getTime();
       if (t < from.getTime() || t >= till.getTime()) return;
-      if (sessionCountsForPlan(s)) kind = 1;
-      else if (kind === 0) kind = 2;
+      if (sessionCountsForPlan(s)) hasStrength = true;
+      else hasExtra = true;
+      if (plannedIds.indexOf(s.dayId) >= 0) doneIds.add(s.dayId);
     });
-    const planDay = plan[i] ? dayById(plan[i]) : null;
+    const plannedCount = planned.length;
+    const doneCount = planned.filter((day) => doneIds.has(day.id)).length;
+    const allDone = plannedCount > 0 && doneCount >= plannedCount;
+    const someDone = doneCount > 0;
+    let kind = 0;
+    if (plannedCount) kind = allDone ? 1 : (someDone ? 3 : 0);
+    else if (hasStrength) kind = 1;
+    else if (hasExtra) kind = 2;
     return {
       kind,
       letter: WD_LETTERS[i],
       title: WD_TITLES[i],
-      planned: !!planDay,
-      planName: planDay ? planDay.name : '',
+      planned: plannedCount > 0,
+      plannedCount,
+      doneCount,
+      planName: planned.map((day) => day.name).join(' · '),
+      items: planned.map((d) => ({ day: d, done: doneIds.has(d.id) })),
       today: from.getTime() === today,
       future: from.getTime() > today
     };
@@ -2325,20 +2513,26 @@ function viewIdle() {
   const day = dayById(pickId);
   const last = day ? lastSessionByDay(day.id) : null;
   const plan = weekPlan();
-  const hasPlan = plan.some(Boolean);
+  const hasPlan = plan.some((ids) => ids.length > 0);
   const goal = weeklyGoal();
   const done = weeklyDone();
+  const week = weekDays();
+  const totalPlanned = week.reduce((n, d) => n + d.plannedCount, 0);
+  const totalDone = week.reduce((n, d) => n + d.doneCount, 0);
   const goalMet = hasPlan && done >= goal;
   const left = Math.max(0, goal - done);
-  const todayId = plan[weekdayIndex()];
+  const todayIds = plan[weekdayIndex()];
+  const todayDays = todayIds.map(dayById).filter(Boolean);
+  const todayPending = todayDays.filter((d) => !dayDoneOn(d.id, new Date()));
   const nextSlot = nextPlanSlot(plan);
   const eyebrow = ui.pickDayId && dayById(ui.pickDayId)
     ? 'Выбрано'
-    : (todayId && pickId === todayId
+    : (todayPending.length
       ? 'Сегодня'
-      : (nextSlot ? 'Следующая · ' + WD_LETTERS[nextSlot.wd] : 'Следующая'));
+      : (todayDays.length && !nextSlot ? 'На сегодня всё'
+        : (nextSlot ? 'Следующая · ' + WD_LETTERS[nextSlot.wd] : 'Следующая')));
   const weekLine = hasPlan
-    ? plan.map((id, i) => (id && dayById(id) ? WD_LETTERS[i] : null)).filter(Boolean).join(' · ')
+    ? plan.map((ids, i) => (ids.length ? WD_LETTERS[i] + (ids.length > 1 ? '×' + ids.length : '') : null)).filter(Boolean).join(' · ')
     : 'дни не выбраны';
 
   const s30 = sessionsSince(30);
@@ -2357,16 +2551,48 @@ function viewIdle() {
   const planText = !hasPlan
     ? 'Расписание не задано — выбери дни в «Моей программе»'
     : (goalMet
-      ? 'План недели закрыт'
-      : done + ' из ' + goal + ' · остал' + (left === 1 ? 'ась 1' : 'ось ' + left));
+      ? 'Силовые на неделю выполнены'
+      : done + ' из ' + goal + ' силовых · осталось ' + left);
 
-  const strip = weekDays().map((d) => (
-    '<span class="wk' + (d.kind === 1 ? ' is-done' : (d.kind === 2 ? ' is-extra' : ''))
-    + (d.planned && d.kind !== 1 ? ' is-plan' : '')
-    + (d.today ? ' is-today' : '') + '" title="' + esc(d.title + (d.planName ? ' · ' + d.planName : ''))
-    + '" aria-label="' + esc(d.title + (d.planName ? ', ' + d.planName : '')) + '">'
-    + esc(d.letter) + '</span>'
-  )).join('');
+  const strip = week.map((d) => {
+    const cls = d.kind === 1 ? ' is-done' : (d.kind === 2 ? ' is-extra' : (d.kind === 3 ? ' is-partial' : ''));
+    const planCls = d.planned && d.kind !== 1 ? ' is-plan' : '';
+    const title = d.title + (d.planName ? ' · ' + d.planName : '')
+      + (d.planned ? ' · сделано ' + d.doneCount + ' из ' + d.plannedCount : '');
+    return '<span class="wk' + cls + planCls + (d.today ? ' is-today' : '') + '" title="' + esc(title)
+      + '" aria-label="' + esc(title) + '">' + esc(d.letter) + '</span>';
+  }).join('');
+
+  const todayMarkup = todayDays.length ? '<div class="todayplan" aria-label="План на сегодня">'
+    + todayDays.map((d) => {
+      const doneToday = dayDoneOn(d.id, new Date());
+      return '<button class="todayplan__row' + (doneToday ? ' is-done' : '') + (d.id === pickId ? ' is-active' : '')
+        + '" data-action="start" data-day="' + esc(d.id) + '">'
+        + '<span class="todayplan__mark">' + (doneToday ? icon('check') : '') + '</span>'
+        + '<span class="todayplan__body"><span class="todayplan__name">' + esc(d.name) + '</span>'
+        + '<span class="todayplan__meta">' + (doneToday ? 'Сделано сегодня' : 'На сегодня')
+        + (d.countsForPlan === false ? ' · вне плана силовых' : '') + '</span></span>'
+        + '<span class="todayplan__go">' + (doneToday ? 'Ещё раз' : 'Начать') + '</span></button>';
+    }).join('') + '</div>' : '';
+
+  const weekcheck = hasPlan ? ''
+    + '<section class="block"><div class="block__head"><h2>План недели</h2>'
+    + '<span class="block__hint">выполнено ' + totalDone + ' из ' + totalPlanned + '</span></div>'
+    + '<div class="card card--flat"><div class="weekcheck">'
+    + week.map((d) => (
+      '<div class="weekcheck__row' + (d.today ? ' is-today' : '') + '">'
+      + '<span class="weekcheck__day">' + esc(d.letter) + '</span>'
+      + '<span class="weekcheck__items">'
+      + (d.items.length
+        ? d.items.map((it) => '<span class="weekcheck__item' + (it.done ? ' is-done' : '') + '">'
+          + '<span class="weekcheck__mark">' + (it.done ? icon('check') : '') + '</span>'
+          + '<span class="weekcheck__name">' + esc(it.day.name) + '</span></span>').join('')
+        : '<span class="weekcheck__rest">отдых</span>')
+      + '</span></div>'
+    )).join('')
+    + '</div><p class="card__note" style="margin-top:10px">Силовые: ' + done + ' из ' + goal + ' за неделю. '
+    + 'Отметка «сделано» появляется сама, когда сохраняешь тренировку. Изменить расписание — в «Моей программе» → «Дни недели».</p></div></section>'
+    : '';
 
   const stats = state.sessions.length ? ''
     + '<div class="statgrid">'
@@ -2381,11 +2607,17 @@ function viewIdle() {
     + '</div>'
     + '</div>' : '';
 
+  const wdByDay = new Map();
+  plan.forEach((ids, wd) => ids.forEach((id) => {
+    if (!wdByDay.has(id)) wdByDay.set(id, []);
+    wdByDay.get(id).push(wd);
+  }));
+
   const chips = days.map((item, i) => {
     const prev = lastSessionByDay(item.id);
     const head = prev ? sessionHeadline(prev) : null;
-    const wd = plan.indexOf(item.id);
-    const meta = (wd >= 0 ? WD_LETTERS[wd] + ' · ' : '')
+    const wdLabel = weekdaysLabel(wdByDay.get(item.id));
+    const meta = (wdLabel ? wdLabel + ' · ' : '')
       + (prev
         ? fmtDate(prev.date) + ' · ' + head.value + (head.unit ? ' ' + head.unit : '')
         : 'ещё не делал');
@@ -2411,7 +2643,8 @@ function viewIdle() {
     + '<div class="hero__eyebrow">' + esc(eyebrow) + '</div>'
     + '<h1 class="hero__title">' + esc(day ? day.name : 'Выбери день') + '</h1>'
     + '<p class="hero__sub">' + esc(lastNote) + '</p>'
-    + '<div class="weekstrip" role="img" aria-label="' + esc(done + ' из ' + goal + ' силовых за эту неделю · по плану: ' + weekLine) + '">' + strip + '</div>'
+    + todayMarkup
+    + '<div class="weekstrip" role="img" aria-label="' + esc('выполнено ' + totalDone + ' из ' + totalPlanned + ' за неделю · по плану: ' + weekLine) + '">' + strip + '</div>'
     + '<div class="hero__plan' + (goalMet ? ' is-met' : '') + '">'
     + (goalMet ? icon('check') : '') + '<span>' + esc(planText) + '</span></div>'
     + (hasPlan ? '<p class="hero__weekline">' + esc('По плану: ' + weekLine) + '</p>' : '')
@@ -2419,6 +2652,7 @@ function viewIdle() {
     + firstRunHint
     + '</section>'
     + stats
+    + weekcheck
     + '<section class="block"><div class="block__head"><h2>Дни программы</h2>'
     + '<button class="link-btn" data-action="go-program">Изменить</button></div>'
     + '<div class="days">' + chips + '</div></section>';
@@ -2647,7 +2881,7 @@ function viewActive() {
     const showWeight = type === 'weight';
     const step = (isTime || isRun) ? 5 : 1;
 
-    const prev = prevEntry(entry.exerciseId);
+    const prev = prevEntry(entry);
     const prevSets = prev ? prev.entry.sets : [];
     const isWeight = type === 'weight';
     const run = isRun ? runStats(entry.sets) : null;
@@ -3008,12 +3242,217 @@ function bindChart() {
 }
 
 /* ----- прогресс ----- */
+let progressShareModel = null;
+
+function progressShareButton(enabled) {
+  return '<button type="button" class="btn btn--sm" data-action="progress-share" aria-haspopup="dialog"'
+    + (enabled ? '' : ' disabled aria-describedby="progress-share-hint"')
+    + '>' + icon('share') + 'Поделиться</button>'
+    + (enabled ? '' : '<p id="progress-share-hint" class="card__note">Нужно хотя бы две записи.</p>');
+}
+
+function progressShareSet(row, kind) {
+  let best = null;
+  for (const set of row.sets) {
+    const reps = num(set.reps);
+    const weight = num(set.weight);
+    const dist = num(set.dist);
+    if (reps <= 0 || (kind === 'pace' && dist <= 0)) continue;
+    const value = kind === 'weight' ? weight : (kind === 'pace' ? reps / dist : reps);
+    if (!best || (kind === 'pace' ? value < best.value : value > best.value)
+      || (kind === 'weight' && value === best.value && reps > best.reps)) best = { value, reps };
+  }
+  return best;
+}
+
+function progressShareResult(last, everRows, paceMetric, secs, tonne) {
+  const kind = paceMetric ? 'pace' : (secs ? 'time'
+    : (tonne && last.sets.some((set) => num(set.reps) > 0 && num(set.weight) > 0) ? 'weight' : 'reps'));
+  const best = progressShareSet(last, kind);
+  const first = everRows.map((row) => progressShareSet(row, kind))
+    .find((set) => set && (kind !== 'weight' || set.value > 0));
+  const isClock = kind === 'pace' || kind === 'time';
+  const format = isClock ? fmtClock : fmtNum;
+  const unit = kind === 'weight' ? ' кг' : (kind === 'pace' ? ' /км' : '');
+  const caption = kind === 'pace' ? 'Лучший темп · последняя тренировка' : 'Лучший подход · последняя тренировка';
+  const latest = best ? format(best.value) + unit + (kind === 'weight' ? ' × ' + fmtNum(best.reps) : '') : '—';
+  const diff = best && first ? (isClock ? Math.round(best.value) - Math.round(first.value) : best.value - first.value) : 0;
+  const sign = diff > 0 ? '+' : (diff < 0 ? '−' : '');
+  const benefit = kind === 'pace' ? -diff : diff;
+  return {
+    latest,
+    caption,
+    change: best && first ? sign + format(Math.abs(diff)) + (kind === 'reps' ? ' повт.' : unit) : '',
+    changeColor: benefit > 0 ? '#3ddc97' : (benefit < 0 ? '#ff7b72' : '')
+  };
+}
+
+async function drawProgressShare(canvas, data) {
+  const head = (size) => '600 ' + size + 'px Unbounded';
+  const body = '700 36px "Golos Text"';
+  const mono = '700 136px "JetBrains Mono"';
+  await Promise.all([
+    document.fonts.load(head(66), data.name + ' Iron Tracker'),
+    document.fonts.load(body, data.period + ' ' + data.metric + ' ' + data.caption + ' с начала'),
+    document.fonts.load(mono, [data.latest, data.change, data.firstDate, data.lastDate].join(' '))
+  ]);
+
+  const ctx = canvas.getContext('2d');
+  const text = '#f4f4f5';
+  const muted = '#a4a4ae';
+  const line = '#35353d';
+  const accent = '#3ddc97';
+  const left = 88;
+  const right = 992;
+
+  function label(value, x, y, font, color, width, align = 'left') {
+    ctx.font = font;
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    ctx.fillText(value, x, y, width);
+  }
+
+  ctx.fillStyle = '#0a0a0b';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  label(data.period, left, 257, body, muted, right - left);
+
+  const titleWidth = right - left - 8;
+  const words = data.name.trim().split(/\s+/);
+  let titleSize = 66;
+  let titleLines;
+  // У длинных названий сначала сокращаем кегль, затем размещаем строки в отведённом блоке.
+  while (true) {
+    titleLines = [''];
+    ctx.font = head(titleSize);
+    for (const word of words) {
+      const i = titleLines.length - 1;
+      const candidate = titleLines[i] ? titleLines[i] + ' ' + word : word;
+      if (titleLines[i] && ctx.measureText(candidate).width > titleWidth && (titleSize > 32 || titleLines.length < 3)) {
+        titleLines.push(word);
+      } else {
+        titleLines[i] = candidate;
+      }
+    }
+    if (titleSize === 32 || (titleLines.length <= 3 && titleLines.every((value) => ctx.measureText(value).width <= titleWidth))) break;
+    titleSize = Math.max(32, titleSize - 4);
+  }
+  titleLines.forEach((value, i) => label(value, left + 4, 362 + i * (titleSize + 20), head(titleSize), text, titleWidth));
+
+  label(data.caption, left, 645, body, muted, right - left);
+  label(data.latest, left, 790, mono, text, right - left);
+  if (data.change) label(data.change + ' с начала', left, 875, body, data.changeColor || muted, right - left);
+
+  ctx.fillStyle = '#141416';
+  ctx.beginPath();
+  ctx.roundRect(left, 981, right - left, 545, 36);
+  ctx.fill();
+  label(data.metric, left + 40, 1064, body, text, right - left - 80);
+
+  const values = data.points.map((point) => point.value);
+  const lo = values.reduce((a, b) => Math.min(a, b));
+  const hi = values.reduce((a, b) => Math.max(a, b));
+  const pad = Math.max((hi - lo) * .14, lo === hi ? 1 : 0);
+  const min = Math.max(0, lo - pad);
+  const max = hi + pad;
+  const x0 = left + 190;
+  const x1 = right - 48;
+  const top = 1126;
+  const bottom = 1395;
+  const yAt = (value) => bottom - (value - min) / (max - min) * (bottom - top);
+  const smallMono = '700 30px "JetBrains Mono"';
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 2;
+  for (const value of niceTicks(min, max, 4, values.every(Number.isInteger))) {
+    const y = yAt(value);
+    ctx.beginPath();
+    ctx.moveTo(x0, y);
+    ctx.lineTo(x1, y);
+    ctx.stroke();
+    label(data.showVal(value), x0 - 18, y + 10, smallMono, muted, 128, 'right');
+  }
+  const dots = values.map((value, i) => [x0 + (x1 - x0) * i / (values.length - 1), yAt(value)]);
+  const trace = new Path2D();
+  trace.moveTo(...dots[0]);
+  for (const dot of dots.slice(1)) trace.lineTo(...dot);
+  const area = new Path2D(trace);
+  area.lineTo(x1, bottom);
+  area.lineTo(x0, bottom);
+  area.closePath();
+  const gradient = ctx.createLinearGradient(0, top, 0, bottom);
+  gradient.addColorStop(0, '#3ddc9740');
+  gradient.addColorStop(1, '#3ddc9704');
+  ctx.fillStyle = gradient;
+  ctx.fill(area);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 6;
+  ctx.lineJoin = 'round';
+  ctx.stroke(trace);
+  for (const [i, [x, y]] of dots.entries()) {
+    ctx.beginPath();
+    ctx.arc(x, y, i === dots.length - 1 ? 10 : 5, 0, Math.PI * 2);
+    ctx.fillStyle = accent;
+    ctx.fill();
+  }
+  label(data.firstDate, x0, 1471, smallMono, muted, 305);
+  label(data.lastDate, x1, 1471, smallMono, muted, 305, 'right');
+
+  label('Iron Tracker', left, 1657, '600 40px Unbounded', text, right - left);
+  label('klambor.github.io/iron-tracker', left, 1711, smallMono, muted, right - left);
+}
+
+async function openProgressShare() {
+  const dialog = $('#progress-share-dialog');
+  const model = progressShareModel;
+  if (!dialog || dialog.open || !model) return;
+
+  const canvas = dialog.querySelector('canvas');
+  const saveButton = dialog.querySelector('[data-progress-download]');
+  const shareButton = dialog.querySelector('[data-progress-native]');
+  const status = dialog.querySelector('[role="status"]');
+  saveButton.disabled = true;
+  shareButton.hidden = true;
+  canvas.hidden = true;
+  status.textContent = 'Готовим карточку…';
+  dialog.showModal();
+
+  const attempt = new AbortController();
+  dialog.addEventListener('close', () => attempt.abort(), { once: true });
+  try {
+    await drawProgressShare(canvas, model);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('PNG не создан');
+    if (attempt.signal.aborted || !dialog.open || !dialog.isConnected) return;
+    const filename = 'iron-tracker-progress.png';
+    saveButton.onclick = () => download(blob, filename);
+    saveButton.disabled = false;
+    canvas.hidden = false;
+    status.textContent = '';
+
+    const file = new File([blob], filename, { type: 'image/png' });
+    const payload = { files: [file] };
+    if (navigator.share && navigator.canShare?.(payload)) {
+      shareButton.hidden = false;
+      shareButton.onclick = async () => {
+        try {
+          await navigator.share(payload);
+        } catch (error) {
+          if (error.name !== 'AbortError') status.textContent = 'Не удалось поделиться. Карточку можно скачать.';
+        }
+      };
+    }
+  } catch {
+    if (!attempt.signal.aborted) status.textContent = 'Не удалось создать карточку. Открой её ещё раз.';
+  }
+}
+
 function viewProgress() {
+  progressShareModel = null;
   const exercises = allExercises();
   if (!exercises.length) {
     return pageHead('Прогресс')
       + '<div class="card empty"><div class="empty__ico">' + icon('activity') + '</div>'
-      + 'Пока нет данных. Сделай первую тренировку — здесь появятся графики.</div>';
+      + 'Пока нет данных. Сделай первую тренировку — здесь появятся графики.</div>'
+      + '<div class="card progress-share">' + progressShareButton(false) + '</div>';
   }
 
   const currentKey = (ui.progressExerciseKey && exercises.some((ex) => ex.key === ui.progressExerciseKey))
@@ -3145,9 +3584,34 @@ function viewProgress() {
     );
   }).join('');
 
-  const ranges = [['30', '30 дней'], ['90', '90 дней'], ['all', 'Всё время']].map(([key, label]) => (
+  const rangeOptions = [['30', '30 дней'], ['90', '90 дней'], ['all', 'Всё время']];
+  const ranges = rangeOptions.map(([key, label]) => (
     '<button class="' + (ui.progressRange === key ? 'is-active' : '') + '" data-action="range" data-range="' + key + '">' + label + '</button>'
   )).join('');
+  const metric = paceMetric ? 'Темп (мин:сек на км) · меньше — быстрее'
+    : (secs ? 'Сумма времени (мин:сек)' : (tonne ? 'Тоннаж (объём), кг' : 'Сумма повторов'));
+  const canShare = points.length >= 2;
+  if (canShare) {
+    const dateOptions = { day: '2-digit', month: '2-digit', year: 'numeric' };
+    if (points[0].day === points[points.length - 1].day) {
+      dateOptions.hour = dateOptions.minute = '2-digit';
+    }
+    const dates = new Intl.DateTimeFormat('ru-RU', dateOptions);
+    const formatShareDate = (value) => {
+      const date = new Date(value);
+      return value && Number.isFinite(date.getTime()) ? dates.format(date) : 'Дата не указана';
+    };
+    progressShareModel = {
+      name: String(currentName),
+      period: rangeOptions.find(([key]) => ui.progressRange === key)?.[1] || '90 дней',
+      metric,
+      points,
+      showVal,
+      ...progressShareResult(last, everRows, paceMetric, secs, tonne),
+      firstDate: formatShareDate(rows[0].date),
+      lastDate: formatShareDate(last.date)
+    };
+  }
 
   return ''
     + pageHead('Прогресс', rows.length ? 'Записей: ' + rows.length : 'Пока нет записей')
@@ -3170,15 +3634,24 @@ function viewProgress() {
     + '</div>'
     + (chart
       ? '<div class="card"><div class="card__title">'
-        + (paceMetric ? 'Темп (мин:сек на км) · меньше — быстрее' : (secs ? 'Сумма времени (мин:сек)' : (tonne ? 'Тоннаж (объём), кг' : 'Сумма повторов')))
-        + '</div>' + chart
+        + metric
+        + '</div><div class="progress-share">' + progressShareButton(canShare) + '</div>' + chart
         + (skipped > 0
           ? '<p class="card__note" style="margin-top:10px">Ещё ' + skipped + ' ' + plural(skipped, 'запись', 'записи', 'записей')
             + ' без дистанции — ' + plural(skipped, 'она не попала', 'они не попали', 'они не попали') + ' на график темпа.</p>'
           : '')
         + '</div>'
-      : '<div class="card"><div class="card__note">По этому упражнению за выбранный период записей нет.</div></div>')
-    + (recent ? '<div class="card"><div class="card__title">Последние записи</div>' + recent + '</div>' : '');
+      : '<div class="card"><div class="progress-share">' + progressShareButton(false)
+        + '</div><div class="card__note">По этому упражнению за выбранный период записей нет.</div></div>')
+    + (recent ? '<div class="card"><div class="card__title">Последние записи</div>' + recent + '</div>' : '')
+    + (canShare ? '<dialog id="progress-share-dialog" class="progress-share-dialog" aria-labelledby="progress-share-title">'
+      + '<div class="progress-share-dialog__head"><h2 id="progress-share-title">Карточка прогресса</h2>'
+      + '<button type="button" class="icon-btn icon-btn--ghost" data-action="progress-share-close" aria-label="Закрыть" autofocus>' + icon('x') + '</button></div>'
+      + '<canvas width="1080" height="1920" role="img" aria-label="Карточка с графиком прогресса" hidden></canvas>'
+      + '<div class="card__note" role="status"></div><div class="progress-share-dialog__actions">'
+      + '<button type="button" class="btn btn--primary" data-progress-download disabled>' + icon('download') + 'Скачать</button>'
+      + '<button type="button" class="btn" data-progress-native hidden>' + icon('share') + 'Поделиться</button>'
+      + '</div></dialog>' : '');
 }
 
 /* ----- история ----- */
@@ -3269,7 +3742,7 @@ function viewCatalog() {
     const levels = (program.levels || LEVEL_IDS).map((id) => levelName(id)).join(' · ');
     return '<button class="progcard progcard--' + program.id + (isCurrent ? ' is-current' : '') + '"'
       + ' data-action="open-program" data-id="' + program.id + '">'
-      + '<span class="progcard__art"><img src="' + esc(program.image) + '" alt="" loading="lazy" onerror="this.parentNode.remove()"></span>'
+      + '<span class="progcard__art"><img src="' + esc(program.image) + '" alt="" loading="lazy"></span>'
       + '<span class="progcard__body">'
       + '<span class="progcard__top"><span class="progcard__name">' + esc(program.name) + '</span>'
       + (isCurrent ? '<span class="progcard__badge">сейчас</span>' : '') + '</span>'
@@ -3305,11 +3778,10 @@ function viewProgramDetail() {
 
   // у применённой программы показываем свои дни недели, у каталога — рекомендацию
   const myPlan = weekPlan();
-  const scheduleItems = isCurrent && myPlan.some(Boolean)
+  const scheduleItems = isCurrent && myPlan.some((ids) => ids.length)
     ? WD_LETTERS.map((letter, i) => {
-      const dayId = myPlan[i];
-      const rowDay = dayId ? dayById(dayId) : null;
-      return { day: letter, text: rowDay ? rowDay.name : 'отдых' };
+      const rowDays = (myPlan[i] || []).map(dayById).filter(Boolean);
+      return { day: letter, text: rowDays.length ? rowDays.map((d) => d.name).join(' · ') : 'отдых' };
     })
     : program.schedule;
   const schedule = scheduleItems.map((item) => (
@@ -3483,22 +3955,26 @@ function viewMyProgram() {
   const level = currentLevel();
   const plan = weekPlan();
   const wdOf = new Map();
-  plan.forEach((id, i) => { if (id && !wdOf.has(id)) wdOf.set(id, i); });
+  plan.forEach((ids, i) => ids.forEach((id) => {
+    if (!wdOf.has(id)) wdOf.set(id, []);
+    wdOf.get(id).push(i);
+  }));
 
   const days = state.program.days.map((day, di) => {
     const exRows = day.exercises.map((ex, ei) => exRowHtml(ex, di, ei)).join('');
     const open = ui.openDays.has(day.id);
     const exCount = day.exercises.length;
-    const wd = wdOf.has(day.id) ? wdOf.get(day.id) : -1;
+    const wds = wdOf.get(day.id) || [];
+    const wdLabel = !wds.length ? 'без дня' : (wds.length === 7 ? 'каждый' : (wds.length === 1 ? WD_LETTERS[wds[0]] : WD_LETTERS[wds[0]] + '+' + (wds.length - 1)));
 
     return '<div class="daycard2' + (open ? ' is-open' : '') + '">'
       + '<button class="daycard2__head" data-action="toggle-day" data-day="' + di + '"'
       + ' aria-expanded="' + (open ? 'true' : 'false') + '">'
       + '<span class="daycard2__chev">' + icon('chevron') + '</span>'
       + '<span class="daycard2__title">' + esc(day.name) + '</span>'
-      + '<span class="daycard2__wd' + (wd < 0 ? ' is-empty' : '') + '" title="'
-      + esc(wd < 0 ? 'День не стоит в расписании недели' : WD_TITLES[wd]) + '">'
-      + (wd < 0 ? 'без дня' : WD_LETTERS[wd]) + '</span>'
+      + '<span class="daycard2__wd' + (wds.length ? '' : ' is-empty') + '" title="'
+      + esc(wds.length ? 'В расписании: ' + wds.map((i) => WD_TITLES[i]).join(', ') : 'День не стоит в расписании недели') + '">'
+      + esc(wdLabel) + '</span>'
       + '<span class="daycard2__count">'
       + (exCount ? exCount + ' ' + plural(exCount, 'упражнение', 'упражнения', 'упражнений') : 'пусто')
       + '</span>'
@@ -3510,7 +3986,7 @@ function viewMyProgram() {
       + '<input type="checkbox" data-field="day-plan" data-day="' + di + '"' + (day.countsForPlan !== false ? ' checked' : '') + '>'
       + '<span class="switchrow__ui" aria-hidden="true"></span>'
       + '<span class="switchrow__text"><b>Учитывать в плане недели</b>'
-      + '<span>Выключи для ЛФК и растяжки — они не закрывают план силовых.</span></span>'
+      + '<span>Выключи для ЛФК, бега и растяжки — они не закрывают план силовых.</span></span>'
       + '</label>'
       + (exRows ? '<div class="ex-rows" data-day="' + di + '">' + exRows + '</div>'
         + '<p class="drag-hint">' + icon('grip') + 'Зажми ручку у упражнения и тащи вверх или вниз — порядок сохранится.</p>'
@@ -3547,30 +4023,31 @@ function viewMyProgram() {
       + '</div></section>';
   })() : '';
 
-  const scheduled = plan.filter(Boolean).length;
-  const wdRows = plan.map((id, i) => {
-    const day = id ? dayById(id) : null;
-    const count = day ? day.exercises.length : 0;
-    const meta = day
-      ? (count ? count + ' ' + plural(count, 'упражнение', 'упражнения', 'упражнений') : 'пусто')
-        + (day.countsForPlan === false ? ' · вне плана' : '')
+  const scheduled = plan.reduce((n, ids) => n + ids.length, 0);
+  const wdRows = plan.map((ids, i) => {
+    const pickDays = ids.map(dayById).filter(Boolean);
+    const has = pickDays.length > 0;
+    const meta = has
+      ? pickDays.length + ' ' + plural(pickDays.length, 'тренировка', 'тренировки', 'тренировок')
+        + (pickDays.some((d) => d.countsForPlan !== false) ? ' · силовых: ' + pickDays.filter((d) => d.countsForPlan !== false).length : '')
       : '';
-    return '<button class="weekrow' + (day ? '' : ' is-empty') + '" data-action="week-slot" data-wd="' + i + '"'
-      + ' aria-label="' + esc(WD_TITLES[i] + ': ' + (day ? day.name : 'отдых')) + '">'
+    return '<button class="weekrow' + (has ? '' : ' is-empty') + '" data-action="week-slot" data-wd="' + i + '"'
+      + ' aria-label="' + esc(WD_TITLES[i] + ': ' + (has ? pickDays.map((d) => d.name).join(', ') : 'отдых')) + '">'
       + '<span class="weekrow__day">' + esc(WD_LETTERS[i]) + '</span>'
-      + '<span class="weekrow__body"><span class="weekrow__name">' + esc(day ? day.name : 'Отдых') + '</span>'
+      + '<span class="weekrow__body"><span class="weekrow__name' + (pickDays.length > 1 ? ' weekrow__name--wrap' : '') + '">'
+      + esc(has ? pickDays.map((d) => d.name).join(' · ') : 'Отдых') + '</span>'
       + (meta ? '<span class="weekrow__meta">' + esc(meta) + '</span>' : '') + '</span>'
-      + '<span class="weekrow__chev">' + icon(day ? 'chevron' : 'plus') + '</span></button>';
+      + '<span class="weekrow__chev">' + icon(has ? 'chevron' : 'plus') + '</span></button>';
   }).join('');
 
   const planBlock = ''
     + '<section class="block block--tight"><div class="block__head"><h2>Дни недели</h2>'
     + '<span class="block__hint">' + (scheduled
-      ? goal + ' ' + plural(goal, 'тренировка', 'тренировки', 'тренировок') + ' в неделю'
+      ? goal + ' ' + plural(goal, 'силовая', 'силовые', 'силовых') + ' в неделю · всего ' + scheduled
       : 'дни не заданы') + '</span></div>'
     + '<div class="card card--setting">'
     + '<div class="weekplan">' + wdRows + '</div>'
-    + '<p class="card__note">Нажми на день и выбери тренировку — хоть из своей программы, хоть из каталога. Хочешь фулбоди в понедельник, руки во вторник и спину в пятницу — так и поставь. ЛФК и растяжка план силовых не закрывают.</p>'
+    + '<p class="card__note">Нажми на день и отметь, что в нём делаешь — можно несколько тренировок: ЛФК, бег и силовую вместе. Кнопка «Каждый день» в шторке ставит ЛФК или бег сразу на все семь дней, силовые остаются на своих днях. ЛФК, бег и растяжка план силовых не закрывают.</p>'
     + '</div></section>';
 
   return ''
@@ -3725,7 +4202,7 @@ function refreshEntry(ei) {
   }
 
   // живая реакция: сравнение с прошлым разом (вес — по тоннажу, бег — по темпу)
-  const prev = prevEntry(entry.exerciseId);
+  const prev = prevEntry(entry);
   const prevSets = prev ? prev.entry.sets : [];
   const prevSum = prev ? (isWeight ? tonnage(prevSets) : sumSets(prevSets)) : 0;
   const info = isRun
@@ -3937,7 +4414,10 @@ document.addEventListener('click', (event) => {
     openWeekPick(Number(trigger.dataset.wd));
   } else if (action === 'week-pick-day') {
     const day = dayById(trigger.dataset.day);
-    if (day && ui.weekPick) assignWeekDay(day.id, WD_LETTERS[ui.weekPick.wd] + ' · ' + day.name);
+    if (day && ui.weekPick) toggleWeekDay(day.id);
+  } else if (action === 'week-pick-daily') {
+    const day = dayById(trigger.dataset.day);
+    if (day && ui.weekPick) toggleWeekDayEverywhere(day.id);
   } else if (action === 'week-pick-program') {
     if (ui.weekPick) {
       ui.weekPick.program = trigger.dataset.id;
@@ -3955,7 +4435,7 @@ document.addEventListener('click', (event) => {
   } else if (action === 'close-weekpick') {
     closeWeekPick();
   } else if (action === 'start') {
-    startSession(startDayId());
+    startSession(trigger.dataset.day && dayById(trigger.dataset.day) ? trigger.dataset.day : startDayId());
   } else if (action === 'finish') {
     finishSession();
   } else if (action === 'rest-start') {
@@ -3990,6 +4470,10 @@ document.addEventListener('click', (event) => {
   } else if (action === 'range') {
     ui.progressRange = trigger.dataset.range;
     render();
+  } else if (action === 'progress-share') {
+    openProgressShare();
+  } else if (action === 'progress-share-close') {
+    $('#progress-share-dialog')?.close();
   } else if (action === 'toggle-day') {
     const day = state.program.days[Number(trigger.dataset.day)];
     if (!day) return;
@@ -4016,8 +4500,8 @@ document.addEventListener('click', (event) => {
       onOk() {
         ui.openDays.delete(day.id);
         state.program.days.splice(index, 1);
-        const plan = weekPlan().map((id) => (id === day.id ? null : id));
-        state.weekPlan = plan.some(Boolean)
+        const plan = weekPlan().map((ids) => ids.filter((id) => id !== day.id));
+        state.weekPlan = plan.some((ids) => ids.length)
           ? plan
           : buildWeekPlan(state.program.days, state.program.programId, state.weeklyGoal);
         state.weeklyGoal = planGoal(state.weekPlan, state.program.days);
@@ -4029,7 +4513,23 @@ document.addEventListener('click', (event) => {
   } else if (action === 'add-ex') {
     const day = state.program.days[Number(trigger.dataset.day)];
     if (!day) return;
-    day.exercises.push({ id: uid(), name: 'Новое упражнение', sets: 3, type: 'reps', unit: 'раз' });
+    const dayName = String(day.name || '');
+    if (looksLikeRun(dayName, '', '')) {
+      const dist = runDistanceFromText(dayName);
+      day.exercises.push({
+        id: uid(),
+        name: runNameFor(dist),
+        sets: 1,
+        type: 'run',
+        unit: 'км',
+        reps: '',
+        per: '',
+        rest: 90,
+        dist: dist > 0 ? String(dist) : ''
+      });
+    } else {
+      day.exercises.push({ id: uid(), name: 'Новое упражнение', sets: 3, type: 'reps', unit: 'раз' });
+    }
     save();
     render();
   } else if (action === 'ex-type') {
@@ -4038,6 +4538,7 @@ document.addEventListener('click', (event) => {
     if (!ex) return;
     ex.type = trigger.dataset.type;
     ex.unit = typeUnit(ex.type);
+    if (ex.type === 'run') normalizeRunExercise(ex, day.name);
     save();
     render();
   } else if (action === 'del-ex') {
@@ -4280,13 +4781,22 @@ document.addEventListener('input', (event) => {
     const day = state.program.days[Number(el.dataset.day)];
     const ex = day && day.exercises[Number(el.dataset.ex)];
     if (!ex) return;
-    ex.name = el.value;
+    renameExercise(ex, el.value);
     save();
   } else if (field === 'ex-dist') {
     const day = state.program.days[Number(el.dataset.day)];
     const ex = day && day.exercises[Number(el.dataset.ex)];
     if (!ex) return;
     ex.dist = clampFieldValue(el, 'dist');
+    if (exType(ex) === 'run' && num(ex.dist) > 0) {
+      const name = String(ex.name == null ? '' : ex.name).trim();
+      if (RUN_NAME_RE.test(name) || GENERIC_EX_NAMES.indexOf(name.toLowerCase()) >= 0) {
+        renameExercise(ex, runNameFor(ex.dist));
+        const nameInput = document.querySelector('input[data-field="ex-name"][data-day="'
+          + el.dataset.day + '"][data-ex="' + el.dataset.ex + '"]');
+        if (nameInput) nameInput.value = ex.name;
+      }
+    }
     save();
   }
 });
@@ -4468,6 +4978,7 @@ if (importInput) {
             active: null,
             lastDayId: data.lastDayId || null,
             weeklyGoal: clampWeekGoal(data.weeklyGoal),
+            weekPlan: data.weekPlan,
             mainSkill: data.mainSkill || 'handstand',
             skills: data.skills || {},
             skillIntroSeen: data.skillIntroSeen,
@@ -4505,6 +5016,8 @@ function exportData() {
     sessions: state.sessions,
     lastDayId: state.lastDayId,
     weeklyGoal: weeklyGoal(),
+    weekPlan: weekPlan(),
+    onboarded: state.onboarded,
     mainSkill: state.mainSkill,
     skills: state.skills,
     skillIntroSeen: state.skillIntroSeen
@@ -4556,6 +5069,19 @@ setInterval(swTick, 120);
 
 applyTheme(loadTheme());
 hydrateIcons(document);
+
+// битые картинки убираем без inline-обработчиков: строгая CSP их запрещает
+document.addEventListener('error', (event) => {
+  const img = event.target;
+  if (!img || img.tagName !== 'IMG') return;
+  if (img.closest('.media')) {
+    hideBrokenExerciseImage(img);
+    return;
+  }
+  const cover = img.closest('.progcard__art');
+  if (cover) cover.remove();
+  else img.remove();
+}, true);
 
 if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
   window.addEventListener('load', () => {
@@ -4618,5 +5144,6 @@ window.__IT__ = {
   applyProgramToState, refreshSkillProgram, findProgramExercise, materializeProgram,
   sw, swStart, swPause, swReset, swWrite, runStats, entryScore, activeSummary,
   weekPlan, planGoal, buildWeekPlan, weekdayIndex, nextPlanSlot, startDayId,
-  openWeekPick, closeWeekPick, paintWeekPick, assignWeekDay, addProgramDayToWeek, setWeekPlan
+  openWeekPick, closeWeekPick, paintWeekPick, assignWeekDay, addProgramDayToWeek, setWeekPlan,
+  toggleWeekDay, toggleWeekDayEverywhere, dayDoneOn, weekDays, normalizeState, normalizeRunExercise
 };

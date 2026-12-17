@@ -371,6 +371,46 @@ body.is-onboard .view { padding: 0; }
 .btn:active { transform: scale(.975); }
 .btn:disabled { opacity: .45; pointer-events: none; }
 
+.progress-share {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.card.progress-share { margin-bottom: 0; }
+.progress-share-dialog {
+  width: min(440px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-3);
+}
+.progress-share-dialog::backdrop { background: rgba(0, 0, 0, .66); }
+.progress-share-dialog__head,
+.progress-share-dialog__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.progress-share-dialog__head { justify-content: space-between; margin-bottom: 12px; }
+.progress-share-dialog__head h2 { margin: 0; font: 600 16px var(--font-head); }
+.progress-share-dialog canvas {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(60dvh, 570px);
+  margin: 0 auto;
+  border-radius: var(--r-sm);
+}
+.progress-share-dialog [hidden] { display: none; }
+.progress-share-dialog__actions { justify-content: center; flex-wrap: wrap; margin-top: 12px; }
+.progress-share-dialog [role="status"]:not(:empty) { margin: 10px 0; }
+
 .btn--primary { background: var(--ink); border-color: var(--ink); color: var(--ink-text); }
 .btn--primary:hover { opacity: .9; }
 .btn--ghost { background: transparent; color: var(--text); border-color: var(--line); }
@@ -454,6 +494,7 @@ body.is-onboard .view { padding: 0; }
 .wk.is-plan { border-color: var(--line-strong); color: var(--text); }
 .wk.is-today { border-color: var(--ink); color: var(--text); }
 .wk.is-today.is-done { color: var(--ink-text); }
+.wk.is-partial { background: var(--surface-2); border-color: var(--line-strong); color: var(--text); }
 
 .hero__plan {
   display: flex; align-items: center; gap: 6px;
@@ -469,6 +510,67 @@ body.is-onboard .view { padding: 0; }
   color: var(--dim);
   letter-spacing: .01em;
 }
+
+/* план на сегодня: несколько тренировок в одном дне */
+.todayplan { display: flex; flex-direction: column; gap: 6px; margin: 14px 0 2px; }
+.todayplan__row {
+  appearance: none;
+  width: 100%;
+  display: flex; align-items: center; gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.todayplan__row.is-active { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.todayplan__row.is-done { background: var(--surface-2); }
+.todayplan__mark {
+  width: 22px; height: 22px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+}
+.todayplan__row.is-done .todayplan__mark { background: var(--good); border-color: var(--good); color: #fff; }
+.todayplan__mark .ico { width: 13px; height: 13px; }
+.todayplan__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.todayplan__name { font-size: 13.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todayplan__row.is-done .todayplan__name { color: var(--muted); }
+.todayplan__meta { font-size: 11px; color: var(--muted); }
+.todayplan__go { flex: none; font-size: 12px; font-weight: 650; color: var(--ink); }
+.todayplan__row.is-done .todayplan__go { color: var(--muted); }
+
+/* неделя целиком: что запланировано и что уже сделано */
+.weekcheck { display: flex; flex-direction: column; }
+.weekcheck__row {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.weekcheck__row:last-child { border-bottom: 0; padding-bottom: 2px; }
+.weekcheck__row.is-today .weekcheck__day { color: var(--text); }
+.weekcheck__day {
+  width: 28px; flex: none;
+  padding-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 12px; font-weight: 700; color: var(--muted);
+}
+.weekcheck__items { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.weekcheck__item { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text); }
+.weekcheck__item.is-done { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line-strong); }
+.weekcheck__mark {
+  width: 14px; height: 14px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+}
+.weekcheck__item.is-done .weekcheck__mark { background: var(--good); border-color: var(--good); color: #fff; }
+.weekcheck__mark .ico { width: 9px; height: 9px; }
+.weekcheck__rest { font-size: 12.5px; color: var(--dim); }
 
 .statgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 18px; }
 .stat {
@@ -1121,6 +1223,7 @@ details[open] summary::before { transform: rotate(45deg); }
   font-size: 13.5px; font-weight: 650; letter-spacing: -.01em;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.weekrow__name--wrap { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; }
 .weekrow__meta { font-size: 11.5px; color: var(--muted); }
 .weekrow__chev { flex: none; color: var(--dim); display: grid; place-items: center; }
 .weekrow__chev .ico { width: 16px; height: 16px; }
@@ -2091,6 +2194,8 @@ button.excard__thumb:active { transform: scale(.95); }
 .expick__row-meta { font-size: 11.5px; color: var(--muted); }
 .expick__row-ok { width: 20px; flex: none; display: grid; place-items: center; color: var(--ink); }
 .expick__row-ok .ico { width: 16px; height: 16px; }
+.weekpick__row.is-active { background: var(--surface); }
+.weekpick__dailyrow { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .skillbar {
   display: flex; align-items: center; gap: 10px;
