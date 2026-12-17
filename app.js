@@ -8,7 +8,7 @@
 /* ---------- утилиты ---------- */
 const STORAGE_KEY = 'iron_tracker_v1';
 const THEME_KEY = 'iron_tracker_theme';
-const APP_VERSION = '2.6.1';
+const APP_VERSION = '2.6.2';
 /** версия структуры данных: 5 — в одном дне недели может быть несколько тренировок */
 const STATE_VERSION = 5;
 
@@ -3176,15 +3176,24 @@ function buildChart(points) {
   }).join('');
 
   const step = Math.max(1, Math.ceil(dots.length / 5));
-  const shownIdx = new Set();
+  const candidates = new Set();
   dots.forEach((d, i) => {
-    if (i % step === 0 || i === dots.length - 1) shownIdx.add(i);
+    if (i % step === 0 || i === dots.length - 1) candidates.add(i);
   });
   // если у дня есть подпись временем, дата этого дня тоже должна попасть на ось
   dots.forEach((d, i) => {
     if (!d.dupTime) return;
     const first = dots.findIndex((x) => x.day === d.day);
-    if (first >= 0) shownIdx.add(first);
+    if (first >= 0) candidates.add(first);
+  });
+
+  // не даём подписям наползать друг на друга: первая и последняя обязательны,
+  // остальные ставим, только если до соседней подписи хватает места
+  const shownIdx = new Set([0, dots.length - 1]);
+  const minLabelGap = 34;
+  Array.from(candidates).sort((a, b) => a - b).forEach((i) => {
+    if (shownIdx.has(i)) return;
+    if (Array.from(shownIdx).every((j) => Math.abs(dots[j].x - dots[i].x) >= minLabelGap)) shownIdx.add(i);
   });
 
   const xLabels = dots.map((d, i) => (shownIdx.has(i)
