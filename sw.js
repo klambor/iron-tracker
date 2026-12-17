@@ -1,5 +1,5 @@
 /* Iron Tracker — офлайн-кеш. Меняй версию при обновлении файлов. */
-const CACHE = 'iron-tracker-v34';
+const CACHE = 'iron-tracker-v35';
 const ASSETS = [
   './',
   './index.html',

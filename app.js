@@ -8,7 +8,7 @@
 /* ---------- утилиты ---------- */
 const STORAGE_KEY = 'iron_tracker_v1';
 const THEME_KEY = 'iron_tracker_theme';
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.6.1';
 /** версия структуры данных: 5 — в одном дне недели может быть несколько тренировок */
 const STATE_VERSION = 5;
 
@@ -3220,7 +3220,9 @@ function bindChart() {
   const wrap = svg.parentElement;
   if (!wrap || !wrap.addEventListener) return;
 
-  function show(event) {
+  function show(event, pin) {
+    // закреплённую подпись не сбиваем простым наведением: она меняется только новым тапом
+    if (!pin && tip.classList.contains('is-pinned')) return;
     const rect = svg.getBoundingClientRect();
     const px = (event.clientX - rect.left) / rect.width * meta.W;
     let best = 0;
@@ -3234,11 +3236,15 @@ function bindChart() {
     tip.style.left = (d.x / meta.W * rect.width) + 'px';
     tip.style.top = (d.y / meta.H * rect.height) + 'px';
     tip.classList.add('is-on');
+    if (pin) tip.classList.add('is-pinned');
   }
 
-  wrap.addEventListener('pointermove', show);
-  wrap.addEventListener('pointerdown', show);
-  wrap.addEventListener('pointerleave', () => tip.classList.remove('is-on'));
+  wrap.addEventListener('pointermove', (event) => show(event, false));
+  wrap.addEventListener('pointerdown', (event) => show(event, true));
+  wrap.addEventListener('pointerleave', () => {
+    // тап на телефоне заканчивается pointerleave — закреплённая подпись должна остаться
+    if (!tip.classList.contains('is-pinned')) tip.classList.remove('is-on');
+  });
 }
 
 /* ----- прогресс ----- */
@@ -4354,6 +4360,14 @@ function removeSet(ei) {
 }
 
 /* ---------- обработчики ---------- */
+/* тап мимо графика снимает закреплённую подпись */
+document.addEventListener('pointerdown', (event) => {
+  const tip = $('#chart-tip');
+  if (!tip || !tip.classList.contains('is-on')) return;
+  if (event.target && event.target.closest && event.target.closest('.chartwrap')) return;
+  tip.classList.remove('is-on', 'is-pinned');
+});
+
 document.addEventListener('click', (event) => {
   const trigger = event.target.closest('[data-action]');
   if (!trigger) return;
