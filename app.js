@@ -8,7 +8,7 @@
 /* ---------- утилиты ---------- */
 const STORAGE_KEY = 'iron_tracker_v1';
 const THEME_KEY = 'iron_tracker_theme';
-const APP_VERSION = '2.6.2';
+const APP_VERSION = '2.6.3';
 /** версия структуры данных: 5 — в одном дне недели может быть несколько тренировок */
 const STATE_VERSION = 5;
 
@@ -3242,7 +3242,14 @@ function bindChart() {
     });
     const d = meta.dots[best];
     tip.textContent = (d.full || d.label) + ' · ' + (d.secs ? fmtClock(d.value) : fmtNum(d.value)) + (d.unit ? ' ' + d.unit : '');
-    tip.style.left = (d.x / meta.W * rect.width) + 'px';
+    // подпись у края графика не должна вылезать за экран: иначе страница
+    // начинает ездить по горизонтали
+    const dx = d.x / meta.W * rect.width;
+    const half = tip.offsetWidth / 2;
+    const edge = 4;
+    const minLeft = Math.min(half + edge, rect.width / 2);
+    const maxLeft = Math.max(half + edge, rect.width - half - edge);
+    tip.style.left = Math.min(Math.max(dx, minLeft), maxLeft) + 'px';
     tip.style.top = (d.y / meta.H * rect.height) + 'px';
     tip.classList.add('is-on');
     if (pin) tip.classList.add('is-pinned');
