@@ -8,7 +8,7 @@
 /* ---------- утилиты ---------- */
 const STORAGE_KEY = 'iron_tracker_v1';
 const THEME_KEY = 'iron_tracker_theme';
-const APP_VERSION = '2.6.3';
+const APP_VERSION = '2.6.4';
 /** версия структуры данных: 5 — в одном дне недели может быть несколько тренировок */
 const STATE_VERSION = 5;
 
